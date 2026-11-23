@@ -25,8 +25,23 @@ export function useOpenAttachment() {
     const tab = download ? null : window.open('', '_blank');
     try {
       const url = await attachmentUrl(a.path, download ? a.name : undefined);
-      if (tab) tab.location.href = url;
-      else window.location.href = url;
+      if (tab) { tab.location.href = url; return; }
+      // Files are stored under random names, and browsers don't always honor the server's suggested
+      // name (e.g. non-Latin names), so fetch the file and save it locally under its original name.
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blobUrl = URL.createObjectURL(await res.blob());
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = a.name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
+      } catch {
+        window.location.href = url; // fall back to the server-named download
+      }
     } catch (e) {
       tab?.close();
       console.warn('Attachment link error', e);
