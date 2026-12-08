@@ -70,6 +70,18 @@ function subscribeLive(topic: string, apply: (c: LiveChange, row: LiveRow | null
   return () => { closed = true; clearTimeout(timer); sb.removeChannel(channel); };
 }
 
+/** `run()` calls `fn` now if the tab is visible; otherwise once when it's next shown (repeat calls while hidden
+ *  collapse into one). Used for catch-up reads after a reconnect, so background tabs don't re-read the database. */
+function whenVisible(fn: () => void) {
+  let pending = false;
+  const onVisible = () => { if (pending && !document.hidden) { pending = false; fn(); } };
+  document.addEventListener('visibilitychange', onVisible);
+  return {
+    run: () => { if (document.hidden) pending = true; else fn(); },
+    stop: () => document.removeEventListener('visibilitychange', onVisible),
+  };
+}
+
 /** Icon and wording per notification kind ("Vache commented"). */
 export const NOTIFICATION_KINDS: Record<TaskNotification['kind'], [LucideIcon, string]> = {
   comment: [MessageSquareIcon, 'commented'],
@@ -289,15 +301,17 @@ function useStoreValue() {
 
     if (!getSupabase()) return;
     let connectedOnce = false;
-    return subscribeLive('live:board', (c, row) => {
+    const catchUp = whenVisible(reload);
+    const unsubscribe = subscribeLive('live:board', (c, row) => {
       // A task, client or member we can no longer see is removed like a deleted one; other vanished rows are skipped.
       if (!row && c.op !== 'DELETE' && !['projects', 'clients', 'team_members'].includes(c.table)) return;
       applyRealtime(c.table, { eventType: row ? c.op : 'DELETE', new: row ?? {}, old: { id: c.id } });
     }, () => {
-      // After a dropped connection, quietly catch up on anything missed.
-      if (connectedOnce) reload();
+      // After a dropped connection, quietly catch up on anything missed (in a background tab: once it's shown again).
+      if (connectedOnce) catchUp.run();
       connectedOnce = true;
     });
+    return () => { unsubscribe(); catchUp.stop(); };
   }, [sessionEmail, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Apply one realtime change to local state — only the affected row re-renders. */
@@ -376,6 +390,8 @@ function useStoreValue() {
   // Chat realtime — only while signed in.
   useEffect(() => {
     if (!getSupabase() || !currentUserId) return;
+    let connectedOnce = false;
+    const catchUp = whenVisible(refreshChatUnread);
     const unsubscribe = subscribeLive('live:chat', (c, row) => {
       if (!row) return; // a room this member can't see (messages are never hard-deleted)
       const msg = rowToMessage(row);
@@ -396,7 +412,11 @@ function useStoreValue() {
         setChatMessages(all => (all[msg.room] ? { ...all, [msg.room]: all[msg.room].map(m => (m.id === msg.id ? msg : m)) } : all));
         if (msg.deleted && msg.who !== currentUserId) refreshChatUnread();
       }
-    }, refreshChatUnread); // on every (re)connect, re-read the counts so nothing missed while offline is lost
+    }, () => {
+      // On a reconnect, re-read the counts so nothing missed while offline is lost (the first connect is covered below).
+      if (connectedOnce) catchUp.run();
+      connectedOnce = true;
+    });
     // Counts don't depend on realtime connecting; also re-read them when the tab comes back — at most once a minute,
     // since live updates keep them current in between and switching tabs often would otherwise recount every time.
     refreshChatUnread();
@@ -407,7 +427,7 @@ function useStoreValue() {
       refreshChatUnread();
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { unsubscribe(); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { unsubscribe(); catchUp.stop(); document.removeEventListener('visibilitychange', onVisible); };
   }, [currentUserId, refreshChatUnread]);
 
   // Notifications (migration 020): loaded on sign-in, then kept live on this member's own channel.
@@ -423,6 +443,7 @@ function useStoreValue() {
     loadNotificationsRef.current = () => { setNotificationsError(null); load(); };
     load();
     let connectedOnce = false;
+    const catchUp = whenVisible(load);
     const unsubscribe = subscribeLive(`live:member:${currentUserId}`, (c, row) => {
       if (c.table !== 'notifications' || !row) return;
       const n = rowToNotification(row);
@@ -434,11 +455,11 @@ function useStoreValue() {
       const [icon, what] = NOTIFICATION_KINDS[n.kind];
       toast(icon, `${who} ${what}`, title);
     }, () => {
-      // After a dropped connection, catch up on anything missed.
-      if (connectedOnce) load();
+      // After a dropped connection, catch up on anything missed (in a background tab: once it's shown again).
+      if (connectedOnce) catchUp.run();
       connectedOnce = true;
     });
-    return () => { live = false; unsubscribe(); };
+    return () => { live = false; unsubscribe(); catchUp.stop(); };
   }, [currentUserId, toast]);
 
   /** Mark notifications seen (all of them when `ids` is left out). Shown as seen right away. */
