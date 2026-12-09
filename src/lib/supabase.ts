@@ -14,6 +14,8 @@ export function getSupabase(): SupabaseClient | null {
   if (client) return client;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_KEY || DEFAULT_KEY;
-  client = createClient(url, key);
+  // Realtime heartbeats run in a Web Worker: browsers throttle timers in background tabs, which made the live
+  // connection drop and reconnect over and over — and every reconnect re-reads the board from the database.
+  client = createClient(url, key, { realtime: { worker: true } });
   return client;
 }
