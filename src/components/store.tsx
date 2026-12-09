@@ -6,7 +6,7 @@ import {
   addComment, addTaskFile, deleteComment, deleteMessage, deleteTaskFile, loadAll, loadTaskFiles, removeAttachment, rowToTaskFile, uploadAttachment, loadChatUnread, loadRows, loadClientBilling, loadComments, loadFirmSettings, loadLastLogins, loadMessages, loadNotifications, markChatRead, markNotificationsSeen, saveClientBilling as writeClientBilling, saveFirmSettings, touchLastSeen,
   rowToActivity, rowToClient, rowToComment, rowToMember, rowToMessage, rowToNotification, rowToProject, write, type Mutation,
 } from '@/lib/db';
-import { sendMatterAssignmentEmail } from '@/lib/email';
+import { sendCommentEmail, sendMatterAssignmentEmail } from '@/lib/email';
 import { checkFile, canDeleteMatter, canEditTitle, canMakePrivate, canSeeMatter, dmRoom, isAdministrationTask, stat, today } from '@/lib/helpers';
 import { getSupabase } from '@/lib/supabase';
 import type {
@@ -780,6 +780,9 @@ function useStoreValue() {
       const c = await addComment(pid, who, text.trim(), mentions);
       setComments(all => ({ ...all, [pid]: (all[pid] || []).some(x => x.id === c.id) ? all[pid] : [...(all[pid] || []), c] }));
       addActivity(who, `commented on <b>${p.title}</b>`, [p]);
+      if (p.assignees.some(a => a !== who)) sendCommentEmail(c.id).then(n => {
+        if (n) toast(MailIcon, 'Assignees notified', `Email sent to ${n} ${n === 1 ? 'person' : 'people'}.`);
+      });
       return true;
     } catch (e) {
       console.warn('Comment error', e);

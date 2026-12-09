@@ -1,7 +1,7 @@
 import type { InvoiceDoc } from './invoice';
 import { getSupabase } from './supabase';
 
-/* Emails sent server-side via Resend: task assignments (/api/notify/matter-assigned) and member invitations (/api/notify/member-invite). */
+/* Emails sent server-side via Resend: task assignments (/api/notify/matter-assigned), task comments (/api/notify/task-comment) and member invitations (/api/notify/member-invite). */
 
 /** Tell people they were put on a task (matter). Returns how many emails went out. */
 export async function sendMatterAssignmentEmail(projectId: string, assigneeIds: string[]) {
@@ -19,6 +19,25 @@ export async function sendMatterAssignmentEmail(projectId: string, assigneeIds: 
     return typeof json.sent === 'number' ? json.sent : 0;
   } catch (e) {
     console.warn('Email notification failed', e);
+    return 0;
+  }
+}
+
+/** Tell a task's assignees (other than the author) about a new comment. Returns how many emails went out. */
+export async function sendCommentEmail(commentId: string) {
+  try {
+    const { data } = await getSupabase()!.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) return 0;
+    const res = await fetch('/api/notify/task-comment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ commentId }),
+    });
+    const json = await res.json().catch(() => ({}));
+    return typeof json.sent === 'number' ? json.sent : 0;
+  } catch (e) {
+    console.warn('Comment email failed', e);
     return 0;
   }
 }

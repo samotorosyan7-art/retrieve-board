@@ -9,6 +9,10 @@ import { useStore } from './store';
 
 export const isImage = (a: Attachment) => a.mime.startsWith('image/') && a.mime !== 'image/heic';
 
+/** Files a browser shows in a tab. Anything else (Word, Excel, ZIP…) would be downloaded by the tab
+ *  under its random stored name, so those are always saved through the named download instead. */
+const canPreview = (a: Attachment) => isImage(a) || a.mime === 'application/pdf' || a.mime === 'text/plain';
+
 function iconFor(a: Attachment) {
   if (a.mime.startsWith('image/')) return ImageIcon;
   if (/sheet|excel|csv/.test(a.mime)) return FileSpreadsheetIcon;
@@ -17,10 +21,12 @@ function iconFor(a: Attachment) {
   return FileIcon;
 }
 
-/** Open a file in a new tab (preview), or save it under its original name. Links expire after 5 minutes. */
+/** Open a file in a new tab (preview), or save it under its original name. Links expire after 5 minutes.
+ *  Files the browser can't show are always saved, so they keep their name. */
 export function useOpenAttachment() {
   const { toast } = useStore();
-  return async (a: Attachment, download = false) => {
+  return async (a: Attachment, wantDownload = false) => {
+    const download = wantDownload || !canPreview(a);
     // Opened before the await so the browser doesn't treat it as an unrequested popup.
     const tab = download ? null : window.open('', '_blank');
     try {

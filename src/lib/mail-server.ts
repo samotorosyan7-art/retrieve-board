@@ -80,10 +80,12 @@ export async function sendMatterEmail(opts: {
   matter: MatterRow;
   appUrl: string;
   replyTo?: string;
+  /** A comment to quote above the task card (comment notifications). */
+  comment?: { author: string; text: string };
 }) {
   const key = process.env.RESEND_API_KEY;
   if (!key) return false;
-  const { to, intro, subject, matter: m, appUrl, replyTo } = opts;
+  const { to, intro, subject, matter: m, appUrl, replyTo, comment } = opts;
   const first = to.name.split(' ')[0];
   const title = m.title.slice(0, 300);
   const pr = PRIORITIES.find(x => x.id === m.priority) ?? PRIORITIES[1];
@@ -96,9 +98,18 @@ export async function sendMatterEmail(opts: {
       <div style="font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:${C.muted};margin-bottom:4px">${label}</div>
       <div style="font-size:14px;font-weight:600;color:${C.navy}">${value}</div>
     </td>`;
+  const said = comment ? comment.text.slice(0, 5000) : '';
+  const quote = comment ? `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 18px;border-radius:10px;background:${C.panel};border:1px solid ${C.line}">
+      <tr><td style="padding:16px 18px">
+        <div style="font-size:12px;font-weight:700;color:${C.navySoft};margin-bottom:6px">${esc(comment.author)}</div>
+        <div style="font-size:15px;line-height:1.6;color:${C.navy};white-space:pre-wrap">${esc(said)}</div>
+      </td></tr>
+    </table>` : '';
   const content = `
     ${h1(`Hi ${esc(first)},`)}
     ${para(esc(intro))}
+    ${quote}
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;border:1px solid ${C.line};border-left:4px solid ${C.gold};border-radius:10px;background:${C.panel}">
       <tr><td style="padding:20px 22px">
         <div style="font-size:18px;line-height:1.4;font-weight:700;color:${C.navy};margin-bottom:4px">${esc(title)}</div>
@@ -115,10 +126,11 @@ export async function sendMatterEmail(opts: {
     </table>
     ${button(taskUrl, 'Open task')}`;
   const html = layout({
-    appUrl, preheader: `${title} · due ${due}`, eyebrow: 'Task update', content,
+    appUrl, preheader: comment ? `${comment.author}: ${said.slice(0, 120)}` : `${title} · due ${due}`,
+    eyebrow: comment ? 'New comment' : 'Task update', content,
     footerNote: 'You’re receiving this because you’re on this task in Retrieve Group.',
   });
-  const text = `Hi ${first},\n\n${intro}\n\n${title}\nClient: ${m.client || '—'}\nDue: ${due}\nPriority: ${pr.label}${notes ? `\n\n${notes}` : ''}\n\nOpen task: ${taskUrl}`;
+  const text = `Hi ${first},\n\n${intro}${comment ? `\n\n${comment.author}:\n${said}` : ''}\n\n${title}\nClient: ${m.client || '—'}\nDue: ${due}\nPriority: ${pr.label}${notes ? `\n\n${notes}` : ''}\n\nOpen task: ${taskUrl}`;
 
   const { error } = await new Resend(key).emails.send({ from: FROM, to: to.email, replyTo, subject, html, text });
   if (error) console.error('Resend failed', error);
