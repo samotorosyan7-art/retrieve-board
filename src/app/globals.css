@@ -315,6 +315,7 @@ button,input,select,textarea{font-family:var(--font-sans);font-size:inherit}
 }
 .nav-link .nl-hint{width:7px;height:7px;border-radius:50%;background:var(--p-high);flex-shrink:0;opacity:.8}
 .sb-collapsed .nav-link .nl-hint{position:absolute;top:4px;right:4px}
+.btn-outline.desk-alert.on{border-color:var(--ws-color);color:var(--ws-color)}
 .nav-divider{height:1px;background:var(--border-subtle);margin:6px 0}
 
 /* Sidebar user */

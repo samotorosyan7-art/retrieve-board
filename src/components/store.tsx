@@ -22,16 +22,23 @@ const THEME_KEY = 'retrieve_theme';
 const WORKSPACE_KEY = 'retrieve_workspace';
 const CACHE_KEY = 'retrieve_cache_v2';
 const LEGACY_KEYS = ['retrieve_pm_v1', 'retrieve_session']; // pre-auth versions — removed on load
-const DESKTOP_NOTIFY_KEY = 'retrieve_desktop_notify'; // 'off' once turned off in this browser
+const DESKTOP_NOTIFY_KEY = 'retrieve_desktop_notify'; // JSON list of the teams whose desktop alerts are turned off here
 
 /** Desktop notifications in this browser: shown by the open app while its tab is in the background.
  *  'ask' = never asked yet; 'blocked' = the browser was told to deny them (only its site settings can undo that). */
-export type DesktopNotify = 'unsupported' | 'ask' | 'blocked' | 'on' | 'off';
+export type DesktopNotify = 'unsupported' | 'ask' | 'blocked' | 'granted';
 function readDesktopNotify(): DesktopNotify {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
-  if (Notification.permission === 'denied') return 'blocked';
-  if (Notification.permission === 'default') return 'ask';
-  try { return localStorage.getItem(DESKTOP_NOTIFY_KEY) === 'off' ? 'off' : 'on'; } catch { return 'on'; }
+  return Notification.permission === 'denied' ? 'blocked' : Notification.permission === 'default' ? 'ask' : 'granted';
+}
+/** Teams (Legal, Accounting) whose desktop alerts are turned off in this browser. Each team is switched separately. */
+function readMutedTeams(): TeamId[] {
+  try {
+    const v = localStorage.getItem(DESKTOP_NOTIFY_KEY);
+    if (v === 'off') return TEAMS.map(t => t.id); // the earlier single switch, turned off
+    const list = JSON.parse(v || '[]');
+    return Array.isArray(list) ? list.filter((id: string) => TEAMS.some(t => t.id === id)) : [];
+  } catch { return []; }
 }
 type Snapshot = { owner: string; team: Member[]; projects: Project[]; clients: Client[]; activity: Activity[] };
 
@@ -165,6 +172,7 @@ function useStoreValue() {
   const loadNotificationsRef = useRef<() => void>(() => {});
   // Read after mount (the server can't know it), and again whenever the tab is shown, in case site settings changed.
   const [desktopNotify, setDesktopNotify] = useState<DesktopNotify>('unsupported');
+  const [mutedTeams, setMutedTeams] = useState<TeamId[]>([]);
 
   const currentUser = (sessionEmail && team.find(e => e.email.toLowerCase() === sessionEmail)) || null;
   const currentUserId = currentUser?.id ?? null;
@@ -209,23 +217,22 @@ function useStoreValue() {
 
   /* ── Desktop notifications ── */
   useEffect(() => {
-    const read = () => setDesktopNotify(readDesktopNotify());
+    const read = () => { setDesktopNotify(readDesktopNotify()); setMutedTeams(readMutedTeams()); };
     read();
     document.addEventListener('visibilitychange', read);
     return () => document.removeEventListener('visibilitychange', read);
   }, []);
-  const enableDesktopNotify = useCallback(async () => {
+  /** Turn one team's desktop alerts on or off in this browser, asking the browser's permission the first time. */
+  const setDesktopNotifyTeam = useCallback(async (t: TeamId, on: boolean) => {
     if (!('Notification' in window)) return;
-    try { localStorage.removeItem(DESKTOP_NOTIFY_KEY); } catch {}
-    if (Notification.permission === 'default') await Notification.requestPermission().catch(() => {});
+    if (on && Notification.permission === 'default') await Notification.requestPermission().catch(() => {});
+    const muted = readMutedTeams().filter(id => id !== t).concat(on ? [] : [t]);
+    try { localStorage.setItem(DESKTOP_NOTIFY_KEY, JSON.stringify(muted)); } catch {}
     const now = readDesktopNotify();
     setDesktopNotify(now);
-    if (now === 'on') toast(BellRingIcon, 'Desktop notifications on', 'You’ll get them while this tab is open in the background.');
+    setMutedTeams(muted);
+    if (on && now === 'granted') toast(BellRingIcon, `${teamById(t).name} desktop alerts on`, 'You’ll get them while this tab is open in the background.');
   }, [toast]);
-  const disableDesktopNotify = useCallback(() => {
-    try { localStorage.setItem(DESKTOP_NOTIFY_KEY, 'off'); } catch {}
-    setDesktopNotify(readDesktopNotify());
-  }, []);
 
   /* ── Sync indicator ── */
   useEffect(() => {
@@ -529,9 +536,13 @@ function useStoreValue() {
       const other = task && (task.team ?? DEFAULT_TEAM) !== ws ? ` · ${teamById(task.team ?? DEFAULT_TEAM).name}` : '';
       toast(icon, `${who} ${what}${other}`, title);
       // Desktop notification when the app isn't in front. The tag makes several open tabs show it only once.
-      if (readDesktopNotify() === 'on' && (document.visibilityState !== 'visible' || !document.hasFocus())) {
+      // Each team's alerts are switched separately; admins see which team it's from.
+      const team = task?.team ?? state.current.currentUser?.team ?? DEFAULT_TEAM;
+      if (readDesktopNotify() === 'granted' && !readMutedTeams().includes(team)
+        && (document.visibilityState !== 'visible' || !document.hasFocus())) {
         try {
-          const sys = new Notification(`${who} ${what}${other}`, { body: title, icon: '/logo.jpg', tag: `retrieve-notification-${n.id}` });
+          const label = state.current.currentUser?.isAdmin ? `${teamById(team).name} · ` : '';
+          const sys = new Notification(`${label}${who} ${what}`, { body: title, icon: '/logo.jpg', tag: `retrieve-notification-${n.id}` });
           sys.onclick = () => { window.focus(); if (task) setSelectedPid(task.id); sys.close(); };
         } catch (e) { console.warn('Desktop notification failed', e); } // e.g. mobile browsers, which only allow them from a service worker
       }
@@ -1179,7 +1190,10 @@ function useStoreValue() {
     loadRoom, sendMessage, setActiveChatRoom, clearSavedState,
     comments, loadTaskComments, postComment, removeComment, lastLogins, refreshLastLogins,
     notifications: wsNotifications, notificationsError, retryNotifications: () => loadNotificationsRef.current(), unseenNotifications, markSeen,
-    desktopNotify, enableDesktopNotify, disableDesktopNotify,
+    desktopNotify, setDesktopNotifyTeam,
+    /** Teams whose desktop alerts this member can switch: every team for admins, their own team otherwise. */
+    desktopNotifyTeams: (currentUser?.isAdmin ? TEAMS.map(t => t.id) : [currentUser?.team ?? DEFAULT_TEAM])
+      .map(id => ({ team: teamById(id), on: desktopNotify === 'granted' && !mutedTeams.includes(id) })),
     taskFiles, loadFilesFor, uploadTaskFiles, removeTaskFile, sendChatFile, deleteChatMessage,
   };
 }
