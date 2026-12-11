@@ -313,6 +313,8 @@ button,input,select,textarea{font-family:var(--font-sans);font-size:inherit}
   background:var(--p-high);color:#fff;border-radius:var(--r-full);
   padding:1px 6px;font-size:9.5px;font-weight:700;min-width:18px;text-align:center;
 }
+.nav-link .nl-hint{width:7px;height:7px;border-radius:50%;background:var(--p-high);flex-shrink:0;opacity:.8}
+.sb-collapsed .nav-link .nl-hint{position:absolute;top:4px;right:4px}
 .nav-divider{height:1px;background:var(--border-subtle);margin:6px 0}
 
 /* Sidebar user */
@@ -2891,3 +2893,5 @@ input[type=date]:disabled,input[type=time]:disabled{cursor:not-allowed}
 .chat-room-edit{display:flex;align-items:center;justify-content:center;width:20px;height:20px;flex-shrink:0;border:none;border-radius:var(--r-sm);background:transparent;color:var(--text-tertiary);cursor:pointer;opacity:0;transition:opacity var(--fast) var(--ease)}
 .chat-room-row:hover .chat-room-edit,.chat-room-row.active .chat-room-edit{opacity:1}
 .chat-room-edit:hover{color:var(--text-primary);background:var(--bg-active)}
+.ws-tab-name{display:inline-flex;align-items:center;gap:7px}
+.ws-tab-badge{min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-full);background:var(--p-high);color:#fff;font-size:10px;font-weight:700;line-height:18px;text-align:center}

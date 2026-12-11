@@ -9,7 +9,9 @@ import { canSeeMatter, firstWords, fmtAgo, fmtDue, isOD, isUrgent, pri, sanitize
 import { ArrowRightIcon, PartyPopperIcon, TriangleAlertIcon } from 'lucide-react';
 
 export default function DashboardPage() {
-  const { projects, team, activity, currentUser, emp, openPanel, lastLogins, refreshLastLogins } = useStore();
+  const { projects, team, teamFor, workspace, activity, currentUser, emp, openPanel, lastLogins, refreshLastLogins } = useStore();
+  // Team Utilisation: this workspace's team and the admins (who work across both teams).
+  const people = teamFor(workspace);
   const { go } = useNav();
 
   // "Last seen" changes while this page is open. Members only report it about once an hour, so re-reading it
@@ -34,7 +36,7 @@ export default function DashboardPage() {
   // Same filter and order as the list "View all" opens, so these are its first five rows.
   const urgent = visible.filter(isUrgent).sort(byDate('due', -1, '0000-01-01')).slice(0, 5);
   const activeFor = (id: string) => projects.filter(p => p.assignees.includes(id) && isOpen(p)).length;
-  const maxM = Math.max(...team.map(e => activeFor(e.id)), 1);
+  const maxM = Math.max(...people.map(e => activeFor(e.id)), 1);
 
   const areaCt: Record<string, number> = {};
   projects.forEach(p => { areaCt[p.area] = (areaCt[p.area] || 0) + 1; });
@@ -107,7 +109,7 @@ export default function DashboardPage() {
         <div className="dash-col-wide">
           <div className="card">
             <div style={{ ...cardTitle, marginBottom: 14 }}>Team Utilisation</div>
-            {team.map(e => {
+            {people.map(e => {
               const active = activeFor(e.id);
               const pct = Math.round((active / maxM) * 100);
               const col = utilColor(pct);

@@ -10,11 +10,11 @@ import {
 import { sendCommentEmail, sendMatterAssignmentEmail } from '@/lib/email';
 import { checkFile, canDeleteMatter, canEditTitle, canMakePrivate, canSeeMatter, dmRoom, isAdministrationTask, stat, today } from '@/lib/helpers';
 import { getSupabase } from '@/lib/supabase';
-import { DEFAULT_TEAM, TEAMS, type TeamId } from '@/lib/teams';
+import { DEFAULT_TEAM, TEAMS, teamById, type TeamId } from '@/lib/teams';
 import type {
   Activity, ChatChannel, ChatMessage, Client, ClientBilling, Currency, FirmSettings, Member, Project, StatusId, SyncState, TaskComment, TaskFile, TaskNotification, TimeLog,
 } from '@/lib/types';
-import { ArchiveIcon, AtSignIcon, MessageSquareIcon, NotebookPenIcon, PaperclipIcon, GlobeIcon, LockIcon, MailIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
+import { ArchiveIcon, AtSignIcon, BellRingIcon, MessageSquareIcon, NotebookPenIcon, PaperclipIcon, GlobeIcon, LockIcon, MailIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 /* ── localStorage: theme (always) + a per-user data cache for instant paint, wiped on sign-out ── */
@@ -22,6 +22,17 @@ const THEME_KEY = 'retrieve_theme';
 const WORKSPACE_KEY = 'retrieve_workspace';
 const CACHE_KEY = 'retrieve_cache_v2';
 const LEGACY_KEYS = ['retrieve_pm_v1', 'retrieve_session']; // pre-auth versions — removed on load
+const DESKTOP_NOTIFY_KEY = 'retrieve_desktop_notify'; // 'off' once turned off in this browser
+
+/** Desktop notifications in this browser: shown by the open app while its tab is in the background.
+ *  'ask' = never asked yet; 'blocked' = the browser was told to deny them (only its site settings can undo that). */
+export type DesktopNotify = 'unsupported' | 'ask' | 'blocked' | 'on' | 'off';
+function readDesktopNotify(): DesktopNotify {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  if (Notification.permission === 'denied') return 'blocked';
+  if (Notification.permission === 'default') return 'ask';
+  try { return localStorage.getItem(DESKTOP_NOTIFY_KEY) === 'off' ? 'off' : 'on'; } catch { return 'on'; }
+}
 type Snapshot = { owner: string; team: Member[]; projects: Project[]; clients: Client[]; activity: Activity[] };
 
 function readCache(owner: string): Snapshot | null {
@@ -152,6 +163,8 @@ function useStoreValue() {
   // Why notifications couldn't be loaded (shown on the Notifications page with a Retry button), or null.
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const loadNotificationsRef = useRef<() => void>(() => {});
+  // Read after mount (the server can't know it), and again whenever the tab is shown, in case site settings changed.
+  const [desktopNotify, setDesktopNotify] = useState<DesktopNotify>('unsupported');
 
   const currentUser = (sessionEmail && team.find(e => e.email.toLowerCase() === sessionEmail)) || null;
   const currentUserId = currentUser?.id ?? null;
@@ -192,6 +205,26 @@ function useStoreValue() {
       setToasts(ts => ts.map(t => (t.id === id ? { ...t, leaving: true } : t)));
       setTimeout(() => setToasts(ts => ts.filter(t => t.id !== id)), 350);
     }, 3500);
+  }, []);
+
+  /* ── Desktop notifications ── */
+  useEffect(() => {
+    const read = () => setDesktopNotify(readDesktopNotify());
+    read();
+    document.addEventListener('visibilitychange', read);
+    return () => document.removeEventListener('visibilitychange', read);
+  }, []);
+  const enableDesktopNotify = useCallback(async () => {
+    if (!('Notification' in window)) return;
+    try { localStorage.removeItem(DESKTOP_NOTIFY_KEY); } catch {}
+    if (Notification.permission === 'default') await Notification.requestPermission().catch(() => {});
+    const now = readDesktopNotify();
+    setDesktopNotify(now);
+    if (now === 'on') toast(BellRingIcon, 'Desktop notifications on', 'You’ll get them while this tab is open in the background.');
+  }, [toast]);
+  const disableDesktopNotify = useCallback(() => {
+    try { localStorage.setItem(DESKTOP_NOTIFY_KEY, 'off'); } catch {}
+    setDesktopNotify(readDesktopNotify());
   }, []);
 
   /* ── Sync indicator ── */
@@ -487,11 +520,21 @@ function useStoreValue() {
       const n = rowToNotification(row);
       setNotifications(list => [n, ...(list || []).filter(x => x.id !== n.id)].sort((a, b) => b.time.localeCompare(a.time)));
       if (c.op !== 'INSERT') return;
-      const { projects: ps, team: t } = state.current;
-      const title = ps.find(p => p.id === n.projectId)?.title ?? 'a task';
+      const { projects: ps, team: t, workspace: ws } = state.current;
+      const task = ps.find(p => p.id === n.projectId);
+      const title = task?.title ?? 'a task';
       const who = t.find(m => m.id === n.actor)?.name.split(' ')[0] ?? 'Someone';
       const [icon, what] = NOTIFICATION_KINDS[n.kind];
-      toast(icon, `${who} ${what}`, title);
+      // Admins: say when it's about the other team's task, since it isn't counted in this workspace.
+      const other = task && (task.team ?? DEFAULT_TEAM) !== ws ? ` · ${teamById(task.team ?? DEFAULT_TEAM).name}` : '';
+      toast(icon, `${who} ${what}${other}`, title);
+      // Desktop notification when the app isn't in front. The tag makes several open tabs show it only once.
+      if (readDesktopNotify() === 'on' && (document.visibilityState !== 'visible' || !document.hasFocus())) {
+        try {
+          const sys = new Notification(`${who} ${what}${other}`, { body: title, icon: '/logo.jpg', tag: `retrieve-notification-${n.id}` });
+          sys.onclick = () => { window.focus(); if (task) setSelectedPid(task.id); sys.close(); };
+        } catch (e) { console.warn('Desktop notification failed', e); } // e.g. mobile browsers, which only allow them from a service worker
+      }
     }, () => {
       // After a dropped connection, catch up on anything missed (in a background tab: once it's shown again).
       if (connectedOnce) catchUp.run();
@@ -1082,7 +1125,6 @@ function useStoreValue() {
   ] : [];
   const chatUnread = chatRoomIds.reduce((n, id) => n + (chatUnreadByRoom[id] || 0), 0);
   const openPanel = (id: string) => setSelectedPid(cur => (cur === id ? null : id));
-  const unseenNotifications = (notifications || []).filter(n => !n.seen).length;
   const clearSavedState = () => {
     localStorage.removeItem(CACHE_KEY);
     toast(Trash2Icon, 'Cache cleared', 'Reloading from the database…');
@@ -1106,6 +1148,16 @@ function useStoreValue() {
   const inWorkspace = (t?: TeamId) => (t ?? DEFAULT_TEAM) === workspace;
   const wsProjects = currentUser?.isAdmin ? projects.filter(p => inWorkspace(p.team)) : projects;
   const wsActivity = currentUser?.isAdmin ? activity.filter(a => inWorkspace(a.team)) : activity;
+  // Notifications belong to the team of their task. Admins get both teams' and see each team's in its workspace;
+  // one whose task is gone (deleted, or no longer visible) shows in every workspace.
+  const taskTeam = new Map(projects.map(p => [p.id, p.team ?? DEFAULT_TEAM]));
+  const notificationTeam = (n: TaskNotification) => taskTeam.get(n.projectId);
+  const wsNotifications = notifications && currentUser?.isAdmin
+    ? notifications.filter(n => { const t = notificationTeam(n); return !t || t === workspace; })
+    : notifications;
+  const unseenNotifications = (wsNotifications || []).filter(n => !n.seen).length;
+  /** Admins: unseen notifications on another team's tasks (shown on that team's tab). */
+  const unseenForTeam = (t: TeamId) => (notifications || []).filter(n => !n.seen && notificationTeam(n) === t).length;
   // Each team has its own clients (migration 028); a client of both teams is two separate rows.
   const wsClients = currentUser?.isAdmin ? clients.filter(c => inWorkspace(c.team)) : clients;
   /** Non-admin members of a team (admins see every team and aren't counted in one). */
@@ -1114,7 +1166,7 @@ function useStoreValue() {
   const teamFor = (id?: TeamId) => team.filter(m => m.isAdmin || m.team === (id ?? DEFAULT_TEAM));
 
   return {
-    workspace, setWorkspace, workspaceMembers, teamFor, setMemberTeam, allProjects: projects,
+    workspace, setWorkspace, workspaceMembers, teamFor, unseenForTeam, setMemberTeam, allProjects: projects,
     chatChannels, channelsLoaded: channels !== null, saveChannel, deleteChannel, toggleLike,
     hydrated, authStatus, team, projects: wsProjects, clients: wsClients, activity: wsActivity, isDark, currentUser, sync,
     selectedPid, modal, toasts, confirmState, setConfirmState, search, billingCurrency, fx, chatMessages, chatUnreadByRoom, chatUnread,
@@ -1126,7 +1178,8 @@ function useStoreValue() {
     saveClient, deleteClient, clientBilling, saveClientBilling, saveMember, deleteMember,
     loadRoom, sendMessage, setActiveChatRoom, clearSavedState,
     comments, loadTaskComments, postComment, removeComment, lastLogins, refreshLastLogins,
-    notifications, notificationsError, retryNotifications: () => loadNotificationsRef.current(), unseenNotifications, markSeen,
+    notifications: wsNotifications, notificationsError, retryNotifications: () => loadNotificationsRef.current(), unseenNotifications, markSeen,
+    desktopNotify, enableDesktopNotify, disableDesktopNotify,
     taskFiles, loadFilesFor, uploadTaskFiles, removeTaskFile, sendChatFile, deleteChatMessage,
   };
 }

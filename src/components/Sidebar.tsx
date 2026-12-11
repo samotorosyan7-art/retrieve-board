@@ -11,10 +11,10 @@ import { WorkspaceBadge } from './WorkspaceSwitcher';
 import { BellIcon, Building2Icon, CalendarIcon, ClipboardCheckIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, ListIcon, LogOutIcon, MessagesSquareIcon, MoonIcon, ReceiptIcon, SendIcon, SettingsIcon, SquareKanbanIcon, SunIcon, TimerIcon, UsersIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
-type NavItem = { id: string; icon: LucideIcon; label: string; badge?: number; badgeStyle?: React.CSSProperties };
+type NavItem = { id: string; icon: LucideIcon; label: string; badge?: number; badgeStyle?: React.CSSProperties; hint?: string };
 
 export function Sidebar() {
-  const { currentUser, projects, chatUnread, unseenNotifications, search, setSearch, isDark, toggleTheme, logout, workspace } = useStore();
+  const { currentUser, projects, chatUnread, unseenNotifications, desktopNotify, search, setSearch, isDark, toggleTheme, logout, workspace } = useStore();
   const { page, go } = useNav();
   const router = useRouter();
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -30,6 +30,7 @@ export function Sidebar() {
       <span className="nl-icon"><n.icon size={15} /></span>
       <span className="nl-label">{n.label}</span>
       {!!n.badge && <span className="nl-badge" style={n.badgeStyle}>{n.badge}</span>}
+      {!n.badge && n.hint && <span className="nl-hint" title={n.hint} />}
     </div>
   );
 
@@ -51,7 +52,8 @@ export function Sidebar() {
         <div className="sb-section">Overview</div>
         {link({ id: 'dashboard', icon: LayoutDashboardIcon, label: 'Dashboard' })}
         {link(myTasks)}
-        {link({ id: 'notifications', icon: BellIcon, label: 'Notifications', badge: unseenNotifications })}
+        {link({ id: 'notifications', icon: BellIcon, label: 'Notifications', badge: unseenNotifications,
+          hint: desktopNotify === 'ask' ? 'Turn on desktop alerts on the Notifications page' : undefined })}
         <div className="sb-section">Tasks</div>
         {link({ id: 'kanban', icon: SquareKanbanIcon, label: 'Kanban Board' })}
         {link({ id: 'list', icon: ListIcon, label: 'All Tasks' })}

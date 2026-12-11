@@ -7,7 +7,7 @@ import { ShieldCheckIcon } from 'lucide-react';
 
 /** Admins only: the large tab bar that moves between team workspaces. */
 export function WorkspaceSwitcher() {
-  const { currentUser, workspace, setWorkspace, workspaceMembers, allProjects, toast } = useStore();
+  const { currentUser, workspace, setWorkspace, workspaceMembers, allProjects, unseenForTeam, toast } = useStore();
   if (!currentUser?.isAdmin) return null;
 
   return (
@@ -16,6 +16,8 @@ export function WorkspaceSwitcher() {
         const active = t.id === workspace;
         const members = workspaceMembers(t.id).length;
         const open = allProjects.filter(p => (p.team ?? 'legal') === t.id && isOpen(p)).length;
+        // New notifications waiting in the other team's workspace.
+        const unseen = active ? 0 : unseenForTeam(t.id);
         return (
           <button
             key={t.id}
@@ -31,7 +33,10 @@ export function WorkspaceSwitcher() {
           >
             <span className="ws-tab-icon"><t.icon size={17} /></span>
             <span className="ws-tab-text">
-              <span className="ws-tab-name">{t.name}</span>
+              <span className="ws-tab-name">
+                {t.name}
+                {unseen > 0 && <span className="ws-tab-badge" title={`${unseen} unseen ${unseen === 1 ? 'notification' : 'notifications'} in ${t.name}`}>{unseen > 99 ? '99+' : unseen}</span>}
+              </span>
               <span className="ws-tab-meta">{members} {members === 1 ? 'member' : 'members'} · {open} open {open === 1 ? 'task' : 'tasks'}</span>
             </span>
           </button>
