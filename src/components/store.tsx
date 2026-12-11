@@ -1,22 +1,25 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { CHAT_ROOMS, DEFAULT_FIRM } from '@/lib/constants';
+import { DEFAULT_CHANNELS, DEFAULT_FIRM } from '@/lib/constants';
 import {
   addComment, addTaskFile, deleteComment, deleteMessage, deleteTaskFile, loadAll, loadTaskFiles, removeAttachment, rowToTaskFile, uploadAttachment, loadChatUnread, loadRows, loadClientBilling, loadComments, loadFirmSettings, loadLastLogins, loadMessages, loadNotifications, markChatRead, markNotificationsSeen, saveClientBilling as writeClientBilling, saveFirmSettings, touchLastSeen,
-  rowToActivity, rowToClient, rowToComment, rowToMember, rowToMessage, rowToNotification, rowToProject, write, type Mutation,
+  rowToActivity, rowToChannel, rowToClient, rowToComment, rowToMember, rowToMessage, rowToNotification, rowToProject, write, type Mutation,
+  loadChannels, saveChannel as writeChannel, deleteChannel as removeChannel, toggleCommentLike,
 } from '@/lib/db';
 import { sendCommentEmail, sendMatterAssignmentEmail } from '@/lib/email';
 import { checkFile, canDeleteMatter, canEditTitle, canMakePrivate, canSeeMatter, dmRoom, isAdministrationTask, stat, today } from '@/lib/helpers';
 import { getSupabase } from '@/lib/supabase';
+import { DEFAULT_TEAM, TEAMS, type TeamId } from '@/lib/teams';
 import type {
-  Activity, ChatMessage, Client, ClientBilling, Currency, FirmSettings, Member, Project, StatusId, SyncState, TaskComment, TaskFile, TaskNotification, TimeLog,
+  Activity, ChatChannel, ChatMessage, Client, ClientBilling, Currency, FirmSettings, Member, Project, StatusId, SyncState, TaskComment, TaskFile, TaskNotification, TimeLog,
 } from '@/lib/types';
 import { ArchiveIcon, AtSignIcon, MessageSquareIcon, NotebookPenIcon, PaperclipIcon, GlobeIcon, LockIcon, MailIcon, Trash2Icon, TriangleAlertIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 /* ── localStorage: theme (always) + a per-user data cache for instant paint, wiped on sign-out ── */
 const THEME_KEY = 'retrieve_theme';
+const WORKSPACE_KEY = 'retrieve_workspace';
 const CACHE_KEY = 'retrieve_cache_v2';
 const LEGACY_KEYS = ['retrieve_pm_v1', 'retrieve_session']; // pre-auth versions — removed on load
 type Snapshot = { owner: string; team: Member[]; projects: Project[]; clients: Client[]; activity: Activity[] };
@@ -100,7 +103,8 @@ export type ModalState =
   /** With `pid` and `index`, edits that existing entry instead of logging a new one. */
   | { kind: 'logTime'; pid?: string; index?: number }
   | { kind: 'client'; id: string | null; onSaved?: (id: string) => void }
-  | { kind: 'member'; id: string | null }
+  | { kind: 'member'; id: string | null; team?: TeamId }
+  | { kind: 'channel'; id: string | null; onSaved?: (id: string) => void }
   | { kind: 'supervisor'; pid: string }
   | { kind: 'history'; pid: string };
 
@@ -116,6 +120,10 @@ function useStoreValue() {
   const [clients, setClients] = useState<Client[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [isDark, setIsDark] = useState(true);
+  // The team workspace an admin is looking at (members always see their own team's).
+  const [adminWorkspace, setAdminWorkspace] = useState<TeamId>(DEFAULT_TEAM);
+  // Chat channels this member is in (migration 027). null until loaded; the built-in list is used if they can't be.
+  const [channels, setChannels] = useState<ChatChannel[] | null>(null);
   const [sync, setSync] = useState<SyncState>('hidden');
   const [selectedPid, setSelectedPid] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalState | null>(null);
@@ -155,10 +163,12 @@ function useStoreValue() {
   const hydrated = authStatus !== 'loading';
 
   // Refs so async callbacks (realtime, debounces) always see fresh state.
-  const state = useRef({ projects, clients, currentUser, team, clientBilling });
+  const state = useRef({ projects, clients, currentUser, team, clientBilling, workspace: DEFAULT_TEAM as TeamId });
   const sessionRef = useRef(sessionEmail);
   sessionRef.current = sessionEmail;
-  state.current = { projects, clients, currentUser, team, clientBilling };
+  // The team workspace on screen: admins switch between teams, members always see their own (migration 027).
+  const workspace: TeamId = currentUser?.isAdmin ? adminWorkspace : (currentUser?.team ?? DEFAULT_TEAM);
+  state.current = { projects, clients, currentUser, team, clientBilling, workspace };
   // The chat room currently on screen, if any — its messages are read as they arrive.
   const activeChatRoom = useRef<string | null>(null);
 
@@ -247,12 +257,13 @@ function useStoreValue() {
       setProjects(data.projects.map(p => {
         const old = prev.get(p.id);
         // Columns missing from the DB (before the migration) fall back to this browser's copy.
-        return old ? { matterType: old.matterType, isPrivate: old.isPrivate, createdBy: old.createdBy, supervisor: old.supervisor, dueTime: old.dueTime, statusChangedAt: old.statusChangedAt, ...p } : p;
+        return old ? { matterType: old.matterType, isPrivate: old.isPrivate, createdBy: old.createdBy, supervisor: old.supervisor, dueTime: old.dueTime, statusChangedAt: old.statusChangedAt, team: old.team, links: old.links, ...p } : p;
       }));
       setClients(data.clients);
       setActivity(data.activity);
       // Separate from loadAll so the app still works before migration 006 is run.
       loadFirmSettings().then(setFirm).catch(e => console.warn('Firm settings unavailable (has migration 006 been run?)', e));
+      loadChannels().then(setChannels).catch(e => console.warn('Chat channels unavailable (has migration 027 been run?)', e));
       const user = data.team.find(m => m.email === sessionRef.current);
       if (user?.isAdmin) loadLastLogins().then(setLastLogins).catch(e => console.warn('Last logins unavailable (has migration 011 been run?)', e));
       if (user?.isAdmin) loadClientBilling().then(setClientBilling).catch(e => console.warn('Client billing unavailable (has migration 024 been run?)', e));
@@ -270,6 +281,8 @@ function useStoreValue() {
     try {
       LEGACY_KEYS.forEach(k => { localStorage.removeItem(k); sessionStorage.removeItem(k); });
       if (localStorage.getItem(THEME_KEY) === 'light') setIsDark(false);
+      const ws = localStorage.getItem(WORKSPACE_KEY);
+      if (TEAMS.some(t => t.id === ws)) setAdminWorkspace(ws as TeamId);
     } catch {}
     // A password-reset link signs the user in; they must set a new password before going anywhere.
     // Checked before the client reads the link (it clears the hash), and via its PASSWORD_RECOVERY event.
@@ -288,7 +301,7 @@ function useStoreValue() {
   // While signed in: cached data → live data → realtime. On sign-out: clear everything.
   useEffect(() => {
     if (!sessionEmail) {
-      setTeam([]); setProjects([]); setClients([]); setActivity([]); setChatMessages({}); setChatUnreadByRoom({}); setComments({}); setTaskFiles({}); setLastLogins(null); setClientBilling({});
+      setTeam([]); setProjects([]); setClients([]); setActivity([]); setChatMessages({}); setChatUnreadByRoom({}); setComments({}); setTaskFiles({}); setLastLogins(null); setClientBilling({}); setChannels(null);
       setTeamLoaded(false); setSelectedPid(null); setModal(null);
       return;
     }
@@ -344,6 +357,11 @@ function useStoreValue() {
         // Only tasks whose comments are loaded; the rest load fresh when opened.
         setComments(all => (!all[c.projectId] || all[c.projectId].some(x => x.id === c.id) ? all
           : { ...all, [c.projectId]: [...all[c.projectId], c] }));
+      } else if (payload.eventType === 'UPDATE') {
+        // Likes changed (migration 027) — the only edit a comment gets.
+        const c = rowToComment(row);
+        if (likePending.current.has(c.id)) return; // our own toggle is still on its way
+        setComments(all => (all[c.projectId] ? { ...all, [c.projectId]: all[c.projectId].map(x => (x.id === c.id ? c : x)) } : all));
       }
       return;
     }
@@ -359,12 +377,16 @@ function useStoreValue() {
     const isDelete = payload.eventType === 'DELETE';
 
     if (table === 'team_members') {
-      setTeam(ms => upsertOrDelete(ms, isDelete ? null : rowToMember(row)));
+      const next = isDelete ? null : rowToMember(row);
+      const me = state.current.currentUser;
+      setTeam(ms => upsertOrDelete(ms, next));
+      // Moved to another team (migration 027): the tasks and activity this member may see changed.
+      if (next && me && next.id === me.id && next.team !== me.team) reloadRef.current();
     } else if (table === 'projects') {
       setProjects(ps => {
         const old = ps.find(x => x.id === id);
         const next = isDelete ? null : rowToProject(row);
-        return upsertOrDelete(ps, next && old ? { matterType: old.matterType, isPrivate: old.isPrivate, createdBy: old.createdBy, supervisor: old.supervisor, dueTime: old.dueTime, statusChangedAt: old.statusChangedAt, ...next } : next);
+        return upsertOrDelete(ps, next && old ? { matterType: old.matterType, isPrivate: old.isPrivate, createdBy: old.createdBy, supervisor: old.supervisor, dueTime: old.dueTime, statusChangedAt: old.statusChangedAt, team: old.team, links: old.links, ...next } : next);
       });
       if (isDelete) setSelectedPid(cur => (cur === id ? null : cur));
     } else if (table === 'clients') {
@@ -393,7 +415,23 @@ function useStoreValue() {
     let connectedOnce = false;
     const catchUp = whenVisible(refreshChatUnread);
     const unsubscribe = subscribeLive('live:chat', (c, row) => {
-      if (!row) return; // a room this member can't see (messages are never hard-deleted)
+      if (c.table === 'chat_channels') {
+        // Created, renamed, members changed or deleted — or this member was taken out of it (row hidden).
+        const id = String(c.id);
+        setChannels(list => {
+          if (!list) return list;
+          const rest = list.filter(x => x.id !== id);
+          return row ? [...rest, rowToChannel(row)].sort((a, b) => a.position - b.position) : rest;
+        });
+        if (row) refreshChatUnread();
+        else {
+          setChatUnreadByRoom(u => { const { [id]: _gone, ...others } = u; void _gone; return others; });
+          setChatMessages(all => { const { [id]: _gone, ...others } = all; void _gone; return others; });
+        }
+        return;
+      }
+      if (c.table === 'messages' && c.op === 'DELETE') return; // only a whole channel's messages are ever removed
+      if (!row) return; // a room this member can't see
       const msg = rowToMessage(row);
       if (c.op === 'INSERT') {
         setChatMessages(all => {
@@ -534,11 +572,13 @@ function useStoreValue() {
   /** `about`: the task(s) the entry mentions — entries about administration tasks are hidden from members (migration 016). */
   const addActivity = (who: string, text: string, about: Project[] = []) => {
     const restricted = about.some(p => isAdministrationTask(p, state.current.team));
+    // Shown in the feed of the team whose task it's about (migration 027).
+    const team = about[0]?.team ?? state.current.workspace;
     setActivity(list =>
-      [{ who, text, time: 'Just now' }, ...list.map(a => (a.time === 'Just now' ? { ...a, time: 'Minutes ago' } : a))].slice(0, 20),
+      [{ who, text, time: 'Just now', team }, ...list.map(a => (a.time === 'Just now' ? { ...a, time: 'Minutes ago' } : a))].slice(0, 20),
     );
     ownActivity.current.push(`${who}|${text}`);
-    persist({ type: 'activity', entity: { who, text, restricted } });
+    persist({ type: 'activity', entity: { who, text, restricted, team } });
   };
   const me = () => state.current.currentUser?.id ?? '';
 
@@ -716,9 +756,10 @@ function useStoreValue() {
       },
     });
   };
-  const createProject = (data: Pick<Project, 'title' | 'client' | 'area' | 'status' | 'priority' | 'assignees' | 'due' | 'dueTime' | 'notes' | 'isPrivate' | 'matterType' | 'supervisor'>) => {
+  const createProject = (data: Pick<Project, 'title' | 'client' | 'area' | 'status' | 'priority' | 'assignees' | 'due' | 'dueTime' | 'notes' | 'isPrivate' | 'matterType' | 'supervisor' | 'links'>) => {
     const p: Project = {
-      ...data, id: 'p' + Date.now(), progress: 0, created: today(), timeLogs: [], files: [], createdBy: me(), statusChangedAt: new Date().toISOString(),
+      // New tasks go on the board of the workspace they're created in.
+      ...data, team: state.current.workspace, id: 'p' + Date.now(), progress: 0, created: today(), timeLogs: [], files: [], createdBy: me(), statusChangedAt: new Date().toISOString(),
     };
     notifyAssigned(saveProject(p), p.id, p.assignees);
     addActivity(me(), `created task <b>${p.title}</b>`, [p]);
@@ -809,6 +850,27 @@ function useStoreValue() {
       console.warn('Comment error', e);
       toast(TriangleAlertIcon, 'Comment not posted', 'Please try again.');
       return false;
+    }
+  };
+  /** Comments with a like toggle still on its way — their live echoes are skipped. */
+  const likePending = useRef(new Set<string>());
+  /** Thumbs up a comment, or take it back (migration 027). Shown right away; undone if it fails. */
+  const toggleLike = async (pid: string, id: string) => {
+    const who = me();
+    const c = (comments[pid] || []).find(x => x.id === id);
+    if (!who || !c || likePending.current.has(id)) return;
+    const setLikes = (likes: string[]) =>
+      setComments(all => ({ ...all, [pid]: (all[pid] || []).map(x => (x.id === id ? { ...x, likes } : x)) }));
+    setLikes(c.likes.includes(who) ? c.likes.filter(x => x !== who) : [...c.likes, who]);
+    likePending.current.add(id);
+    try {
+      setLikes(await toggleCommentLike(id));
+    } catch (e) {
+      console.warn('Like error', e);
+      setLikes(c.likes);
+      toast(TriangleAlertIcon, 'Not saved', 'The like could not be saved. Please try again.');
+    } finally {
+      likePending.current.delete(id);
     }
   };
   const removeComment = (pid: string, id: string) => {
@@ -969,12 +1031,53 @@ function useStoreValue() {
     markChatRead(room).catch(e => console.warn('Could not mark chat read', e));
   }, []);
 
+  /* ── Chat channels (migration 027, admins manage them) ── */
+  /** Returns whether it saved. */
+  const saveChannel = async (c: ChatChannel) => {
+    const who = me();
+    if (!state.current.currentUser?.isAdmin) { toast(LockIcon, 'Admins only', 'Only admins can change channels.'); return false; }
+    try {
+      const saved = await writeChannel(c, who);
+      setChannels(list => [...(list || []).filter(x => x.id !== saved.id), saved].sort((a, b) => a.position - b.position));
+      refreshChatUnread();
+      return true;
+    } catch (e) {
+      console.warn('Channel save error', e);
+      toast(TriangleAlertIcon, 'Channel not saved', (e as { message?: string })?.message || 'Please try again.');
+      return false;
+    }
+  };
+  /** Asks first; `onDeleted` runs once the channel is gone. */
+  const deleteChannel = (c: ChatChannel, onDeleted?: () => void) => {
+    setConfirmState({
+      title: `Delete #${c.name}?`,
+      msg: 'The channel and all of its messages will be permanently removed for everyone. This cannot be undone.',
+      confirmLabel: 'Delete channel',
+      onConfirm: async () => {
+        try {
+          await removeChannel(c.id);
+          setChannels(list => (list || []).filter(x => x.id !== c.id));
+          setChatMessages(all => { const { [c.id]: _gone, ...others } = all; void _gone; return others; });
+          toast(Trash2Icon, 'Channel deleted', `#${c.name}`);
+          onDeleted?.();
+        } catch (e) {
+          console.warn('Channel delete error', e);
+          toast(TriangleAlertIcon, 'Delete failed', 'The channel could not be deleted. Please try again.');
+        }
+      },
+    });
+  };
+
   /* ── Misc ── */
   const emp = (id: string) => team.find(e => e.id === id);
-  // Rooms listed on the chat page: channels this member may see, plus a DM with each teammate.
+  // Channels this member is in (from the database, migration 027; the built-in list until it has loaded or if it can't).
+  const chatChannels: ChatChannel[] = channels ?? DEFAULT_CHANNELS
+    .filter(c => !c.billingOnly || !!currentUser?.isAdmin)
+    .map(({ billingOnly: _b, ...c }) => { void _b; return c; });
+  // Rooms listed on the chat page: those channels plus a DM with each teammate.
   // The sidebar total only counts these, so it always matches the badges on the chat page.
   const chatRoomIds = currentUser ? [
-    ...CHAT_ROOMS.filter(r => !r.billingOnly || currentUser.isAdmin).map(r => r.id),
+    ...chatChannels.map(c => c.id),
     ...team.filter(e => e.id !== currentUser.id).map(e => dmRoom(currentUser.id, e.id)),
   ] : [];
   const chatUnread = chatRoomIds.reduce((n, id) => n + (chatUnreadByRoom[id] || 0), 0);
@@ -986,8 +1089,34 @@ function useStoreValue() {
     reload();
   };
 
+  /** Admins: show another team's workspace. */
+  const setWorkspace = (id: TeamId) => {
+    if (!state.current.currentUser?.isAdmin) return;
+    setAdminWorkspace(id);
+    setSelectedPid(null);
+    try { localStorage.setItem(WORKSPACE_KEY, id); } catch {}
+  };
+  /** Admins: move a member to another team. Returns whether it saved. */
+  const setMemberTeam = (id: string, t: TeamId) => {
+    const m = state.current.team.find(x => x.id === id);
+    return m ? saveMember({ ...m, team: t }) : Promise.resolve(false);
+  };
+  // Members only ever receive their own team's tasks (row-level security); admins receive every team's,
+  // so the workspace they're looking at picks them out.
+  const inWorkspace = (t?: TeamId) => (t ?? DEFAULT_TEAM) === workspace;
+  const wsProjects = currentUser?.isAdmin ? projects.filter(p => inWorkspace(p.team)) : projects;
+  const wsActivity = currentUser?.isAdmin ? activity.filter(a => inWorkspace(a.team)) : activity;
+  // Each team has its own clients (migration 028); a client of both teams is two separate rows.
+  const wsClients = currentUser?.isAdmin ? clients.filter(c => inWorkspace(c.team)) : clients;
+  /** Non-admin members of a team (admins see every team and aren't counted in one). */
+  const workspaceMembers = (id: TeamId) => team.filter(m => !m.isAdmin && m.team === id);
+  /** Who can be put on a task of this team: its members and the admins. */
+  const teamFor = (id?: TeamId) => team.filter(m => m.isAdmin || m.team === (id ?? DEFAULT_TEAM));
+
   return {
-    hydrated, authStatus, team, projects, clients, activity, isDark, currentUser, sync,
+    workspace, setWorkspace, workspaceMembers, teamFor, setMemberTeam, allProjects: projects,
+    chatChannels, channelsLoaded: channels !== null, saveChannel, deleteChannel, toggleLike,
+    hydrated, authStatus, team, projects: wsProjects, clients: wsClients, activity: wsActivity, isDark, currentUser, sync,
     selectedPid, modal, toasts, confirmState, setConfirmState, search, billingCurrency, fx, chatMessages, chatUnreadByRoom, chatUnread,
     firm, saveFirm, passwordRecovery, setPasswordRecovery, setSearch, setBillingCurrency, setSelectedPid, setModal,
     toggleTheme: () => setIsDark(d => !d),

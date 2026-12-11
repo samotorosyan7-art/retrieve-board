@@ -1,5 +1,5 @@
-import type { FirmSettings, PriorityId, StatusId } from './types';
-import { Building2Icon, CoffeeIcon, ReceiptIcon, ScaleIcon, SettingsIcon } from 'lucide-react';
+import type { ChatChannel, FirmSettings, PriorityId, StatusId } from './types';
+import { BriefcaseIcon, Building2Icon, CalculatorIcon, CoffeeIcon, HashIcon, MegaphoneIcon, ReceiptIcon, ScaleIcon, SettingsIcon, UsersIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 export const AREAS: string[] = ["Corporate & Business Law","Tax Law & Compliance","Immigration & Residency","Intellectual Property","Real Estate & Construction","Banking & Finance","Arbitration & Litigation","Cryptocurrency & Blockchain","Employment Law","Accounting & Bookkeeping","Tax Advisory","M&A Advising","Competition Law","Energy Law","Investment Law","IT & Data Protection","Health & Pharmaceuticals","Retrieve Legal & Tax (Internal)"];
@@ -22,12 +22,20 @@ export const PRIORITIES: { id: PriorityId; label: string; col: string; bg: strin
 
 export const CLIENT_TYPES = ["Corporate","Technology","Non-Profit","Healthcare","Finance","Real Estate","Logistics","Design","Legal","Other"];
 
-export const CHAT_ROOMS: { id: string; name: string; icon: LucideIcon; desc: string; billingOnly?: boolean }[] = [
-  {id:'general',  name:'General',          icon:Building2Icon, desc:'Firm-wide announcements'},
-  {id:'matters',  name:'Cases',            icon:ScaleIcon, desc:'Case discussion'},
-  {id:'billing',  name:'Billing',          icon:ReceiptIcon, desc:'Invoices & financials', billingOnly:true},
-  {id:'admin',    name:'Admin & Ops',      icon:SettingsIcon, desc:'Internal office topics'},
-  {id:'random',   name:'Random',           icon:CoffeeIcon, desc:'Off-topic'},
+/** Icons a chat channel can have (chat_channels.icon, migration 027). */
+export const CHANNEL_ICONS: Record<string, LucideIcon> = {
+  hash: HashIcon, building: Building2Icon, scale: ScaleIcon, calculator: CalculatorIcon, receipt: ReceiptIcon,
+  briefcase: BriefcaseIcon, megaphone: MegaphoneIcon, users: UsersIcon, settings: SettingsIcon, coffee: CoffeeIcon,
+};
+export const channelIcon = (key: string) => CHANNEL_ICONS[key] ?? HashIcon;
+
+/** The channels before migration 027 moved them into the database — used until it has been run. */
+export const DEFAULT_CHANNELS: (ChatChannel & { billingOnly?: boolean })[] = [
+  { id: 'general', name: 'General', description: 'Firm-wide announcements', icon: 'building', teams: ['legal', 'accounting'], members: [], position: 0 },
+  { id: 'matters', name: 'Cases', description: 'Case discussion', icon: 'scale', teams: ['legal', 'accounting'], members: [], position: 1 },
+  { id: 'billing', name: 'Billing', description: 'Invoices & financials', icon: 'receipt', teams: [], members: [], position: 2, billingOnly: true },
+  { id: 'admin', name: 'Admin & Ops', description: 'Internal office topics', icon: 'settings', teams: ['legal', 'accounting'], members: [], position: 3 },
+  { id: 'random', name: 'Random', description: 'Off-topic', icon: 'coffee', teams: ['legal', 'accounting'], members: [], position: 4 },
 ];
 
 export const PAGE_LABELS: Record<string, string> = {

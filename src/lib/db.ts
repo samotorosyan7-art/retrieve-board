@@ -1,17 +1,23 @@
 import { DEFAULT_FIRM, FILE_TYPES } from './constants';
 import { fileExt, normalizeFirm } from './helpers';
 import { getSupabase } from './supabase';
-import type { Activity, Attachment, ChatMessage, Client, ClientBilling, FirmSettings, Member, Project, SentInvoice, StatusChange, TaskComment, TaskFile, TaskNotification } from './types';
+import { DEFAULT_TEAM } from './teams';
+import type { Activity, Attachment, ChatChannel, ChatMessage, Client, ClientBilling, FirmSettings, Member, Project, SentInvoice, StatusChange, TaskComment, TaskFile, TaskNotification } from './types';
 
 /* ── Row converters (DB snake_case ↔ app camelCase) ── */
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /* Optional columns — added by supabase/migrations/001_matter_fields.sql (supervisor: 007, due_time: 011, notes_mentions: 022). Until that
    migration runs we detect their absence on load and simply don't send them (the values stay in the local cache). */
-const OPTIONAL_PROJECT_COLS = ['matter_type', 'is_private', 'created_by', 'supervisor', 'due_time', 'notes_mentions'] as const;
+const OPTIONAL_PROJECT_COLS = ['matter_type', 'is_private', 'created_by', 'supervisor', 'due_time', 'notes_mentions', 'team', 'links'] as const;
 const projectCols = new Set<string>();
 /* team_members.is_administration (migration 016) — not sent until the column exists. */
 let hasAdministrationCol = false;
+/* team_members.team and activity.team (migration 027) — not sent until the columns exist. */
+let hasMemberTeamCol = false;
+let hasActivityTeamCol = false;
+/* clients.team (migration 028) — not sent until the column exists. */
+let hasClientTeamCol = false;
 
 export function projectToRow(p: Project) {
   const optional: Row = {};
@@ -21,6 +27,8 @@ export function projectToRow(p: Project) {
   if (projectCols.has('supervisor')) optional.supervisor = p.supervisor || null;
   if (projectCols.has('due_time')) optional.due_time = (p.due && p.dueTime) || null;
   if (projectCols.has('notes_mentions')) optional.notes_mentions = p.notesMentions || [];
+  if (projectCols.has('team')) optional.team = p.team || DEFAULT_TEAM;
+  if (projectCols.has('links')) optional.links = p.links || [];
   return {
     ...optional,
     id: p.id, title: p.title, client: p.client, area: p.area,
@@ -45,6 +53,8 @@ export function rowToProject(r: Row): Project {
     ...('due_time' in r ? { dueTime: r.due_time || undefined } : {}),
     ...('notes_mentions' in r ? { notesMentions: r.notes_mentions || [] } : {}),
     ...('status_changed_at' in r ? { statusChangedAt: r.status_changed_at || undefined } : {}),
+    ...('team' in r ? { team: r.team || DEFAULT_TEAM } : {}),
+    ...('links' in r ? { links: Array.isArray(r.links) ? r.links : [] } : {}),
   };
 }
 export function clientToRow(c: Client) {
@@ -53,6 +63,7 @@ export function clientToRow(c: Client) {
     email: c.email || '', phone: c.phone || '', address: c.address || '',
     tax_id: c.taxId || '', notes: c.notes || '',
     since: c.since || null,
+    ...(hasClientTeamCol ? { team: c.team || DEFAULT_TEAM } : {}),
   };
 }
 export function rowToClient(r: Row): Client {
@@ -61,18 +72,19 @@ export function rowToClient(r: Row): Client {
     email: r.email || '', phone: r.phone || '', address: r.address || '',
     taxId: r.tax_id || '', notes: r.notes || '',
     since: r.since || '',
+    ...('team' in r ? { team: r.team || DEFAULT_TEAM } : {}),
   };
 }
 export function rowToActivity(r: Row): Activity {
   const m = Math.floor((Date.now() - new Date(r.created_at).getTime()) / 60000);
   const time = m < 1 ? 'Just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago';
-  return { who: r.who, text: r.text, time };
+  return { who: r.who, text: r.text, time, ...(r.team ? { team: r.team } : {}) };
 }
 export function rowToMember(r: Row): Member {
   return {
     id: r.id, name: r.name, init: r.init || '', role: r.role || '', color: r.color || '#7C6FF7',
     rate: Number(r.rate) || 0, img: r.img || '', email: (r.email || '').toLowerCase(),
-    isAdmin: !!r.is_admin, isAdministration: !!r.is_administration,
+    isAdmin: !!r.is_admin, isAdministration: !!r.is_administration, team: r.team || DEFAULT_TEAM,
   };
 }
 export function memberToRow(m: Member) {
@@ -82,6 +94,7 @@ export function memberToRow(m: Member) {
     // Billing access and Admin Assistant were removed (migration 012): billing follows admin.
     is_billing: !!m.isAdmin, is_assistant: false,
     ...(hasAdministrationCol ? { is_administration: !m.isAdmin && !!m.isAdministration } : {}),
+    ...(hasMemberTeamCol ? { team: m.team || DEFAULT_TEAM } : {}),
   };
 }
 export function rowToMessage(r: Row): ChatMessage {
@@ -89,7 +102,7 @@ export function rowToMessage(r: Row): ChatMessage {
     ...(r.attachment ? { attachment: r.attachment } : {}), ...(r.deleted_at ? { deleted: true } : {}) };
 }
 export function rowToComment(r: Row): TaskComment {
-  return { id: r.id, projectId: r.project_id, who: r.who, text: r.text, mentions: r.mentions || [], time: r.created_at };
+  return { id: r.id, projectId: r.project_id, who: r.who, text: r.text, mentions: r.mentions || [], likes: r.likes || [], time: r.created_at };
 }
 
 export function rowToTaskFile(r: Row): TaskFile {
@@ -160,6 +173,10 @@ export async function loadAll() {
   const sample = pRes.data?.[0];
   if (sample) for (const c of OPTIONAL_PROJECT_COLS) if (c in sample) projectCols.add(c);
   hasAdministrationCol = !!mRes.data?.[0] && 'is_administration' in mRes.data[0];
+  hasMemberTeamCol = !!mRes.data?.[0] && 'team' in mRes.data[0];
+  hasClientTeamCol = !!cRes.data?.[0] && 'team' in cRes.data[0];
+  // No activity rows yet → assume the column exists once members have teams (same migration).
+  hasActivityTeamCol = aRes.data?.[0] ? 'team' in aRes.data[0] : hasMemberTeamCol;
   return {
     team: (mRes.data || []).map(rowToMember),
     projects: (pRes.data || []).map(rowToProject),
@@ -185,6 +202,45 @@ export async function loadMessages(roomId: string) {
     .limit(100);
   if (error) throw error;
   return (data || []).map(rowToMessage);
+}
+
+/* ── Chat channels (migration 027) ── */
+export function rowToChannel(r: Row): ChatChannel {
+  return {
+    id: r.id, name: r.name, description: r.description || '', icon: r.icon || 'hash',
+    teams: r.teams || [], members: r.members || [], position: Number(r.position) || 0,
+  };
+}
+
+/** The channels this member is in (admins: all of them), in sidebar order. */
+export async function loadChannels(): Promise<ChatChannel[]> {
+  const { data, error } = await getSupabase()!.from('chat_channels').select('*').order('position').order('created_at');
+  if (error) throw error;
+  return (data || []).map(rowToChannel);
+}
+
+/** Admins only (row-level security). */
+export async function saveChannel(c: ChatChannel, createdBy: string) {
+  const { data, error } = await getSupabase()!.from('chat_channels').upsert({
+    id: c.id, name: c.name.trim(), description: c.description.trim(), icon: c.icon,
+    teams: c.teams, members: c.members, position: c.position, created_by: createdBy,
+  }, { onConflict: 'id' }).select('*');
+  if (error) throw error;
+  if (!data?.length) throw new Error('The channel was not saved');
+  return rowToChannel(data[0]);
+}
+
+/** Admins only: removes the channel with its messages. */
+export async function deleteChannel(id: string) {
+  const { error } = await getSupabase()!.rpc('delete_chat_channel', { channel: id });
+  if (error) throw error;
+}
+
+/** Thumbs up a comment, or take it back. Returns who likes it now. */
+export async function toggleCommentLike(id: string): Promise<string[]> {
+  const { data, error } = await getSupabase()!.rpc('toggle_comment_like', { comment: id });
+  if (error) throw error;
+  return (data as string[] | null) || [];
 }
 
 /** Invoices already emailed to clients, newest first (migration 015, admins only). */
@@ -354,7 +410,7 @@ export type Mutation =
   | { type: 'client_delete'; id: string }
   | { type: 'member'; entity: Member }
   | { type: 'member_delete'; id: string }
-  | { type: 'activity'; entity: { who: string; text: string; restricted?: boolean } }
+  | { type: 'activity'; entity: { who: string; text: string; restricted?: boolean; team?: string } }
   | { type: 'message'; entity: { room: string; who: string; text: string; attachment?: Attachment } };
 
 export async function write(m: Mutation) {
@@ -374,7 +430,12 @@ export async function write(m: Mutation) {
     case 'client_delete': res = await del('clients', m.id); break;
     case 'member':        res = await sb.from('team_members').upsert(memberToRow(m.entity), { onConflict: 'id' }); break;
     case 'member_delete': res = await del('team_members', m.id); break;
-    case 'activity':      res = await sb.from('activity').insert({ who: m.entity.who, text: m.entity.text, ...(m.entity.restricted ? { restricted: true } : {}) }); break;
+    case 'activity':
+      res = await sb.from('activity').insert({
+        who: m.entity.who, text: m.entity.text, ...(m.entity.restricted ? { restricted: true } : {}),
+        ...(hasActivityTeamCol && m.entity.team ? { team: m.entity.team } : {}),
+      });
+      break;
     case 'message':
       res = await sb.from('messages').insert({
         room_id: m.entity.room, sender_id: m.entity.who, content: m.entity.text,

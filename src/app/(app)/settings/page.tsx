@@ -6,8 +6,9 @@ import { useStore } from '@/components/store';
 import { homePath } from '@/lib/helpers';
 import { PageHeader, Photo } from '@/components/ui';
 import { PAYMENT_TERMS } from '@/lib/constants';
-import type { BankAccount, FirmSettings } from '@/lib/types';
-import { BanknoteIcon, LandmarkIcon, LockIcon, PencilIcon, PlusIcon, SaveIcon, Trash2Icon, TriangleAlertIcon, UsersIcon } from 'lucide-react';
+import type { BankAccount, FirmSettings, Member } from '@/lib/types';
+import { TEAMS, type Team } from '@/lib/teams';
+import { BanknoteIcon, LandmarkIcon, LockIcon, PencilIcon, PlusIcon, SaveIcon, ShieldCheckIcon, Trash2Icon, TriangleAlertIcon, UsersIcon } from 'lucide-react';
 
 const PANELS = [
   { id: 'users', icon: UsersIcon, label: 'Team & Access' },
@@ -48,40 +49,95 @@ export default function SettingsPage() {
 }
 
 function UsersPanel() {
-  const { team, setModal, deleteMember } = useStore();
+  const { team, setModal, deleteMember, setMemberTeam, toast } = useStore();
+  const admins = team.filter(e => e.isAdmin);
+
+  const moveTo = async (e: Member, t: Team) => {
+    if (e.team === t.id) return;
+    if (await setMemberTeam(e.id, t.id)) toast(t.icon, `Moved to ${t.name}`, `${e.name.split(' ')[0]} now works in the ${t.name} workspace.`);
+  };
+
+  const row = (e: Member) => {
+    const level = e.isAdmin ? 'admin' : e.isAdministration ? 'administration' : 'member';
+    return (
+      <div key={e.id} className="user-row">
+        <div className="ur-av" style={{ background: e.color, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
+          {e.img ? <Photo src={e.img} style={{ borderRadius: 'inherit' }} /> : e.init}
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="ur-name">{e.name}</div>
+          <div className="ur-role" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            {e.role}
+            {e.email && <span style={{ color: 'var(--text-tertiary)', fontSize: 10.5 }}>· {e.email}</span>}
+          </div>
+        </div>
+        {/* One click moves a member to another team; admins work across all teams. */}
+        {e.isAdmin ? (
+          <span className="team-seg all" title="Admins can open every team's workspace"><ShieldCheckIcon size={11} /> All teams</span>
+        ) : (
+          <div className="team-seg" role="radiogroup" aria-label={`${e.name}'s team`}>
+            {TEAMS.map(t => (
+              <button
+                key={t.id} role="radio" aria-checked={e.team === t.id}
+                className={e.team === t.id ? 'on' : ''}
+                style={{ '--ws-color': t.color } as React.CSSProperties}
+                onClick={() => moveTo(e, t)}
+                title={e.team === t.id ? `In ${t.name}` : `Move to ${t.name}`}
+              >
+                <t.icon size={11} /> {t.name}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className={`ur-badge ${level}`}>{level[0].toUpperCase() + level.slice(1)}</span>
+        <div className="ur-actions" style={{ marginLeft: 0 }}>
+          <button className="ur-action" onClick={() => setModal({ kind: 'member', id: e.id })}><PencilIcon size={12} /> Edit</button>
+          {!e.isAdmin && <button className="ur-action" style={{ color: 'var(--p-high)' }} onClick={() => deleteMember(e.id)}><Trash2Icon size={12} /></button>}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="settings-section">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
         <div>
           <div className="ss-title" style={{ marginBottom: 2 }}>Team Members</div>
-          <div className="ss-sub">Add, edit or remove team members. Changes apply immediately.</div>
+          <div className="ss-sub">Each member works in one team&apos;s workspace and only sees that team&apos;s boards. Use the team switch on a row to move them.</div>
         </div>
         <button className="btn-solid" onClick={() => setModal({ kind: 'member', id: null })} style={{ whiteSpace: 'nowrap' }}><PlusIcon size={14} /> Add Member</button>
       </div>
-      {team.map(e => {
-        const level = e.isAdmin ? 'admin' : e.isAdministration ? 'administration' : 'member';
+
+      {TEAMS.map(t => {
+        const members = team.filter(e => !e.isAdmin && e.team === t.id);
         return (
-          <div key={e.id} className="user-row">
-            <div className="ur-av" style={{ background: e.color, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
-              {e.img ? <Photo src={e.img} style={{ borderRadius: 'inherit' }} /> : e.init}
+          <div key={t.id} className="team-group" style={{ '--ws-color': t.color } as React.CSSProperties}>
+            <div className="team-group-head">
+              <span className="team-group-icon"><t.icon size={14} /></span>
+              <span className="team-group-name">{t.name} team</span>
+              <span className="team-group-count">{members.length} {members.length === 1 ? 'member' : 'members'}</span>
+              <button className="ur-action" style={{ marginLeft: 'auto' }} onClick={() => setModal({ kind: 'member', id: null, team: t.id })}><PlusIcon size={12} /> Add to {t.name}</button>
             </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="ur-name">{e.name}</div>
-              <div className="ur-role" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                {e.role}
-                {e.email && <span style={{ color: 'var(--text-tertiary)', fontSize: 10.5 }}>· {e.email}</span>}
+            {members.map(row)}
+            {members.length === 0 && (
+              <div className="team-group-empty">
+                No one in {t.name} yet. Add a new member, or move someone here with the <b>{t.name}</b> switch on their row.
               </div>
-            </div>
-            <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span className={`ur-badge ${level}`}>{level[0].toUpperCase() + level.slice(1)}</span>
-            </div>
-            <div className="ur-actions">
-              <button className="ur-action" onClick={() => setModal({ kind: 'member', id: e.id })}><PencilIcon size={12} /> Edit</button>
-              {!e.isAdmin && <button className="ur-action" style={{ color: 'var(--p-high)' }} onClick={() => deleteMember(e.id)}><Trash2Icon size={12} /></button>}
-            </div>
+            )}
           </div>
         );
       })}
+
+      {admins.length > 0 && (
+        <div className="team-group" style={{ '--ws-color': 'var(--text-secondary)' } as React.CSSProperties}>
+          <div className="team-group-head">
+            <span className="team-group-icon"><ShieldCheckIcon size={14} /></span>
+            <span className="team-group-name">Admins</span>
+            <span className="team-group-count">see every team</span>
+          </div>
+          {admins.map(row)}
+        </div>
+      )}
     </div>
   );
 }

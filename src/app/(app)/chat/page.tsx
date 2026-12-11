@@ -4,14 +4,23 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '@/components/store';
 import { PageHeader, Photo } from '@/components/ui';
 import { FileRow, isImage, useAttachmentUrl, useOpenAttachment } from '@/components/Attachments';
-import { CHAT_ROOMS, FILE_ACCEPT, MAX_FILE_BYTES } from '@/lib/constants';
-import { checkFile, dmRoom, fmtBytes } from '@/lib/helpers';
+import { FILE_ACCEPT, MAX_FILE_BYTES, channelIcon } from '@/lib/constants';
+import { channelMembers, checkFile, dmRoom, fmtBytes } from '@/lib/helpers';
 import type { ChatMessage } from '@/lib/types';
-import { BanIcon, MessagesSquareIcon, PaperclipIcon, SendHorizontalIcon, Trash2Icon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import { BanIcon, MessagesSquareIcon, PaperclipIcon, PencilIcon, PlusIcon, SendHorizontalIcon, SettingsIcon, Trash2Icon, TriangleAlertIcon, XIcon } from 'lucide-react';
 
 export default function ChatPage() {
-  const { team, currentUser, chatMessages, chatUnreadByRoom, loadRoom, sendMessage, sendChatFile, deleteChatMessage, setActiveChatRoom, toast } = useStore();
-  const [room, setRoom] = useState('general');
+  const { team, currentUser, chatMessages, chatUnreadByRoom, loadRoom, sendMessage, sendChatFile, deleteChatMessage, setActiveChatRoom, toast, chatChannels, channelsLoaded, setModal } = useStore();
+  const [picked, setRoom] = useState('general');
+  const isAdmin = !!currentUser?.isAdmin;
+  /** Admins: open the channel editor (new channel when `id` is null). Needs the chat_channels table from migration 027. */
+  const editChannel = (id: string | null) => {
+    if (!channelsLoaded) {
+      toast(TriangleAlertIcon, 'Channels not editable yet', 'Run supabase/migrations/027_teams_channels_likes_links.sql in Supabase, then reload.');
+      return;
+    }
+    setModal(id ? { kind: 'channel', id } : { kind: 'channel', id: null, onSaved: setRoom });
+  };
   const [text, setText] = useState('');
   const [loaded, setLoaded] = useState<Record<string, boolean>>({});
   const listRef = useRef<HTMLDivElement>(null);
@@ -22,7 +31,10 @@ export default function ChatPage() {
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
 
-  const rooms = CHAT_ROOMS.filter(r => !r.billingOnly || currentUser?.isAdmin);
+  // Chat is shared by both teams. Channels come from the database (migration 027): admins see all of them,
+  // everyone else the ones they're in. A channel that was deleted or that they were taken out of falls back to the first.
+  const rooms = chatChannels;
+  const room = picked.startsWith('dm_') || rooms.some(r => r.id === picked) || !channelsLoaded ? picked : (rooms[0]?.id ?? picked);
   const msgs = chatMessages[room] || [];
 
   // The open room counts as read; leaving the page stops that.
@@ -46,9 +58,10 @@ export default function ChatPage() {
   }, [msgs.length, room]);
 
   const channel = rooms.find(r => r.id === room);
-  const ChannelIcon = channel?.icon ?? MessagesSquareIcon;
+  const ChannelIcon = channel ? channelIcon(channel.icon) : MessagesSquareIcon;
   let roomName = channel ? `# ${channel.name}` : '';
-  let roomDesc = channel?.desc || '';
+  let roomDesc = channel?.description || '';
+  const people = channel ? channelMembers(channel, team) : [];
   if (room.startsWith('dm_')) {
     const other = room.slice(3).split('__').find(id => id !== currentUser?.id);
     roomName = team.find(e => e.id === other)?.name || 'Direct Message';
@@ -87,15 +100,32 @@ export default function ChatPage() {
       <PageHeader title="Team" light="Chat" sub="Real-time messaging · messages stored securely" />
       <div className="chat-layout">
         <div className="chat-sidebar">
-          <div className="chat-sb-hdr">Channels</div>
+          <div className="chat-sb-hdr chat-sb-hdr-row">
+            Channels
+            {isAdmin && (
+              <button className="chat-sb-add" title="New channel" onClick={() => editChannel(null)}><PlusIcon size={13} /></button>
+            )}
+          </div>
           <div className="chat-room-list">
-            {rooms.map(r => (
+            {rooms.length === 0 && <div className="chat-sb-empty">You aren&apos;t in any channel yet.</div>}
+            {rooms.map(r => {
+              const Icon = channelIcon(r.icon);
+              return (
               <div key={r.id} className={`chat-room-row${room === r.id ? ' active' : ''}`} onClick={() => setRoom(r.id)}>
-                <span className="chat-room-icon"><r.icon size={14} /></span>
+                <span className="chat-room-icon"><Icon size={14} /></span>
                 <div className="chat-room-name"># {r.name}</div>
                 <UnreadBadge n={room === r.id ? 0 : chatUnreadByRoom[r.id]} />
+                {isAdmin && (
+                  <button
+                    className="chat-room-edit" title={`Edit #${r.name}: name and members`}
+                    onClick={e => { e.stopPropagation(); editChannel(r.id); }}
+                  >
+                    <PencilIcon size={11} />
+                  </button>
+                )}
               </div>
-            ))}
+              );
+            })}
           </div>
           <div className="chat-sb-hdr chat-dm-hdr">Direct Messages</div>
           <div className="chat-dm-list">
@@ -121,7 +151,22 @@ export default function ChatPage() {
             <>
               <div className="chat-hdr">
                 <ChannelIcon size={18} />
-                <div><div className="chat-hdr-name">{roomName}</div><div className="chat-hdr-sub">{roomDesc}</div></div>
+                <div style={{ flex: 1, minWidth: 0 }}><div className="chat-hdr-name">{roomName}</div><div className="chat-hdr-sub">{roomDesc}</div></div>
+                {channel && (
+                  <div className="chat-hdr-people" title={people.map(m => m.name).join(', ')}>
+                    <div className="chat-hdr-avs">
+                      {people.slice(0, 5).map(m => (
+                        <span key={m.id} className="chat-hdr-av" style={{ background: m.color }}>{m.init}<Photo src={m.img} /></span>
+                      ))}
+                    </div>
+                    <span>{people.length} {people.length === 1 ? 'member' : 'members'}</span>
+                  </div>
+                )}
+                {channel && isAdmin && (
+                  <button className="btn-outline chat-hdr-edit" onClick={() => editChannel(channel.id)} title="Rename the channel or change who is in it">
+                    <SettingsIcon size={13} /> Edit channel
+                  </button>
+                )}
               </div>
               <div className="chat-messages" ref={listRef}>
                 {msgs.length === 0 ? (

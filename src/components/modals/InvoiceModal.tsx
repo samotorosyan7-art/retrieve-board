@@ -93,7 +93,8 @@ export function InvoiceModal({ kind, client: initialClient = '', timeLines = [],
   }
   async function send() {
     setBusy(true); setError('');
-    const err = await sendInvoice({ to: to.trim(), bankId: bank?.id, doc });
+    // The client's id, since a client of both teams has the same name twice (migration 028).
+    const err = await sendInvoice({ to: to.trim(), bankId: bank?.id, clientId: record?.id, doc });
     setBusy(false);
     if (err) { setError(err); return; }
     toast(CircleCheckIcon, 'Invoice sent', `${doc.invNum} emailed to ${to.trim()}.`);

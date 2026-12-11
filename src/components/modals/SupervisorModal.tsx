@@ -8,12 +8,12 @@ import { CircleCheckIcon, TriangleAlertIcon } from 'lucide-react';
 
 /** Opens when a task is moved to Supervisor Review: pick who reviews it. Cancelling leaves the status as it was. */
 export function SupervisorModal({ pid }: { pid: string }) {
-  const { projects, team, sendToReview, toast, closeModal } = useStore();
+  const { projects, team, teamFor, sendToReview, toast, closeModal } = useStore();
   const p = projects.find(x => x.id === pid);
   const [supervisor, setSupervisor] = useState(p?.supervisor || '');
   if (!p) return null;
   // The people doing the work don't review it.
-  const candidates = team.filter(e => !p.assignees.includes(e.id));
+  const candidates = teamFor(p.team).filter(e => !p.assignees.includes(e.id));
   const reviewing = (id: string) => projects.filter(x => x.status === 'review' && x.supervisor === id && x.id !== pid).length;
 
   function submit() {

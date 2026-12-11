@@ -5,24 +5,36 @@ import { useNav } from '@/components/nav';
 import { useStore } from '@/components/store';
 import { PageHeader, Photo, Tag } from '@/components/ui';
 import { pri, stat, isOpen } from '@/lib/helpers';
-import { ArrowRightIcon } from 'lucide-react';
+import { teamById } from '@/lib/teams';
+import { ArrowRightIcon, SettingsIcon, UsersIcon } from 'lucide-react';
 
 export default function TeamPage() {
-  const { team, projects, currentUser, openPanel } = useStore();
+  const { team, projects, currentUser, openPanel, workspace } = useStore();
   const { go } = useNav();
   const [fe, setFe] = useState('');
-  // Members don't see admins' workload; admins see everyone.
-  const visibleTeam = currentUser?.isAdmin ? team : team.filter(e => !e.isAdmin);
+  const ws = teamById(workspace);
+  // Only this workspace's team. Members don't see admins' workload; admins also see the admins.
+  const visibleTeam = team.filter(e => (e.isAdmin ? !!currentUser?.isAdmin : e.team === workspace));
+  const teamMembers = visibleTeam.filter(e => !e.isAdmin);
   const shown = fe ? visibleTeam.filter(e => e.id === fe) : visibleTeam;
 
   return (
     <div className="page active" id="page-team">
-      <PageHeader title="Team" light="Workload" sub="Live view of every attorney's current tasks and capacity">
+      <PageHeader title={`${ws.name}`} light="Workload" sub={`Live view of the ${ws.name} team's current tasks and capacity`}>
         <select className="sel" value={fe} onChange={e => setFe(e.target.value)}>
           <option value="">All members</option>
           {visibleTeam.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
         </select>
       </PageHeader>
+
+      {teamMembers.length === 0 && (
+        <div className="ws-empty" style={{ '--ws-color': ws.color } as React.CSSProperties}>
+          <span className="ws-empty-icon"><UsersIcon size={20} /></span>
+          <div className="ws-empty-title">No one in the {ws.name} team yet</div>
+          <div className="ws-empty-sub">Members appear here once they&apos;re assigned to {ws.name}.</div>
+          {currentUser?.isAdmin && <button className="btn-solid" onClick={() => go('settings')}><SettingsIcon size={14} /> Assign members</button>}
+        </div>
+      )}
 
       <div className="team-grid">
         {shown.map(e => {
@@ -35,7 +47,7 @@ export default function TeamPage() {
               <div className="ec-header">
                 <div className="ec-identity">
                   <div className="ec-photo" style={{ borderColor: `${e.color}44` }}><Photo src={e.img} /></div>
-                  <div><div className="ec-name">{e.name}</div><div className="ec-role">{e.role}</div></div>
+                  <div><div className="ec-name">{e.name}</div><div className="ec-role">{e.role}{e.isAdmin && ' · Admin, all teams'}</div></div>
                 </div>
                 <div className="ec-kpis">
                   <Kpi val={inProgress.length} label="In progress" color="var(--s-active)" />

@@ -5,13 +5,15 @@ import { FILE_ACCEPT, MATTER_TYPES, MAX_FILE_BYTES, PRIORITIES, STATUSES } from 
 import { canDeleteMatter, canEditTitle, canMakePrivate, canSeeMatter, fmtAgo, fmtBytes, fmtDate, fmtDue, isOD, pri, progColor, splitMentions, stat, today } from '@/lib/helpers';
 import type { Member, Project } from '@/lib/types';
 import { FileRow } from './Attachments';
+import { TaskLinks } from './TaskLinks';
 import { useStore } from './store';
 import { Av, Photo } from './ui';
-import { ArchiveIcon, CalendarIcon, CircleCheckIcon, CopyIcon, FlagIcon, HistoryIcon, MessageSquareIcon, PaperclipIcon, SendIcon, GlobeIcon, LinkIcon, LockIcon, PencilIcon, SaveIcon, TagIcon, TimerIcon, Trash2Icon, TriangleAlertIcon, UserCheckIcon, UserPlusIcon, XIcon } from 'lucide-react';
+import { ArchiveIcon, CalendarIcon, CircleCheckIcon, CopyIcon, FlagIcon, HistoryIcon, MessageSquareIcon, PaperclipIcon, SendIcon, GlobeIcon, LinkIcon, ThumbsUpIcon, LockIcon, PencilIcon, SaveIcon, TagIcon, TimerIcon, Trash2Icon, TriangleAlertIcon, UserCheckIcon, UserPlusIcon, XIcon } from 'lucide-react';
 
 export function DetailPanel() {
-  const { projects, selectedPid } = useStore();
-  const p = selectedPid ? projects.find(x => x.id === selectedPid) : undefined;
+  // Any task this member can see — an admin may open another team's task from a notification.
+  const { allProjects, selectedPid } = useStore();
+  const p = selectedPid ? allProjects.find(x => x.id === selectedPid) : undefined;
   return (
     <div className={`detail-panel${p ? ' open' : ''}`}>
       {p && <PanelContent key={p.id} p={p} />}
@@ -21,9 +23,9 @@ export function DetailPanel() {
 
 function PanelContent({ p }: { p: Project }) {
   const {
-    currentUser, team, emp, closePanel, togglePrivacy, setProgress, setStatus, patchProject,
+    currentUser, team, teamFor, emp, closePanel, togglePrivacy, setProgress, setStatus, patchProject,
     addTimeLog, removeTimeLog, setAssignees, setSupervisor, renameProject, addActivity, archiveProject, deleteProject, toast, setModal,
-    comments, loadTaskComments, removeComment,
+    comments, loadTaskComments, removeComment, toggleLike,
     taskFiles, loadFilesFor, uploadTaskFiles, removeTaskFile,
   } = useStore();
   const st = stat(p.status), pr = pri(p.priority), od = isOD(p);
@@ -187,7 +189,7 @@ function PanelContent({ p }: { p: Project }) {
           </div>
           {editAssignees && (
             <div className="assign-row" style={{ marginBottom: 10 }}>
-              {team.map(e => {
+              {teamFor(p.team).map(e => {
                 const on = p.assignees.includes(e.id);
                 return (
                   <div
@@ -256,7 +258,7 @@ function PanelContent({ p }: { p: Project }) {
                 onChange={e => { setSupervisor(p.id, e.target.value); toast(UserCheckIcon, 'Supervisor updated', emp(e.target.value)?.name || 'None'); }}
               >
                 <option value="">— Not set —</option>
-                {team.filter(e => !p.assignees.includes(e.id) || e.id === p.supervisor).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+                {teamFor(p.team).filter(e => !p.assignees.includes(e.id) || e.id === p.supervisor).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select>
             </div>
             <div>
@@ -355,6 +357,20 @@ function PanelContent({ p }: { p: Project }) {
           />
         </div>
 
+        {/* LINKS (migration 027) */}
+        <div className="dp-section">
+          <div className="dp-section-label">Links{p.links?.length ? ` · ${p.links.length}` : ''}</div>
+          <TaskLinks
+            links={p.links || []}
+            onChange={links => {
+              const added = links.length > (p.links?.length || 0);
+              patchProject(p.id, { links });
+              if (added) addActivity(currentUser?.id || '', `added a link to <b>${p.title}</b>`, [p]);
+              toast(LinkIcon, added ? 'Link added' : 'Link removed', p.title);
+            }}
+          />
+        </div>
+
         {/* COMMENTS */}
         <div className="dp-section">
           <div className="dp-section-label">Comments{taskComments.length ? ` · ${taskComments.length}` : ''}</div>
@@ -380,6 +396,7 @@ function PanelContent({ p }: { p: Project }) {
                       <Fragment key={i}>{typeof part === 'string' ? part : <span className="mention">@{part.name}</span>}</Fragment>
                     ))}
                   </div>
+                  <CommentLikes likes={c.likes} onToggle={() => toggleLike(p.id, c.id)} />
                 </div>
               </div>
             );
@@ -436,6 +453,31 @@ const dueInput: React.CSSProperties = {
 /** Members who can be @mentioned on a task: everyone who can see it (same rules as can_see_task), except me. */
 const mentionable = (p: Project, me: Member | null, team: Member[]) =>
   team.filter(m => m.id !== me?.id && canSeeMatter(p, m, team));
+
+/** 👍 under a comment, followed by the initials of everyone who gave it one. */
+function CommentLikes({ likes, onToggle }: { likes: string[]; onToggle: () => void }) {
+  const { currentUser, emp } = useStore();
+  const mine = !!currentUser && likes.includes(currentUser.id);
+  const names = likes.map(id => emp(id)?.name || 'Former member');
+  return (
+    <div className="cm-likes">
+      <button
+        type="button" className={`cm-like-btn${mine ? ' on' : ''}`} onClick={onToggle}
+        title={mine ? 'Remove your thumbs up' : 'Thumbs up'} aria-pressed={mine}
+      >
+        <ThumbsUpIcon size={12} />{likes.length > 0 && <span>{likes.length}</span>}
+      </button>
+      {likes.map((id, i) => {
+        const m = emp(id);
+        return (
+          <span key={id} className="cm-liker" style={{ background: m?.color || 'var(--bg-overlay)' }} title={`${names[i]} 👍`}>
+            {m?.init || '?'}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Ids of the members whose "@Full Name" is in the text. */
 const mentionIds = (text: string, members: Member[]) =>

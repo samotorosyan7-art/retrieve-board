@@ -6,13 +6,15 @@ import { LOGO_SRC } from '@/lib/constants';
 import { isOpen } from '@/lib/helpers';
 import { useNav } from './nav';
 import { useStore } from './store';
+import { teamById } from '@/lib/teams';
+import { WorkspaceBadge } from './WorkspaceSwitcher';
 import { BellIcon, Building2Icon, CalendarIcon, ClipboardCheckIcon, KeyRoundIcon, LayoutDashboardIcon, ListChecksIcon, ListIcon, LogOutIcon, MessagesSquareIcon, MoonIcon, ReceiptIcon, SendIcon, SettingsIcon, SquareKanbanIcon, SunIcon, TimerIcon, UsersIcon } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 type NavItem = { id: string; icon: LucideIcon; label: string; badge?: number; badgeStyle?: React.CSSProperties };
 
 export function Sidebar() {
-  const { currentUser, projects, chatUnread, unseenNotifications, search, setSearch, isDark, toggleTheme, logout } = useStore();
+  const { currentUser, projects, chatUnread, unseenNotifications, search, setSearch, isDark, toggleTheme, logout, workspace } = useStore();
   const { page, go } = useNav();
   const router = useRouter();
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -37,8 +39,10 @@ export function Sidebar() {
         <div className="sb-brand">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="sb-logo-img" src={LOGO_SRC} alt="R" />
-          <div className="sb-brand-text"><div className="sb-firm">Retrieve</div><div className="sb-city">Legal &amp; Tax · Yerevan</div></div>
+          <div className="sb-brand-text"><div className="sb-firm">Retrieve</div><div className="sb-city">{teamById(workspace).tagline}</div></div>
         </div>
+        {/* Members see which team's workspace they're in; admins switch teams from the tab bar above the page. */}
+        {!isAdmin && <div className="sb-workspace"><WorkspaceBadge /></div>}
         <div className="sb-search">
           <input placeholder="Search tasks…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>

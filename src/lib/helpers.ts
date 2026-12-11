@@ -99,10 +99,12 @@ export const isAdministrationTask = (p: Project, team: Member[]) =>
 /** Admins and Administration members may assign tasks to Administration (migration 016). */
 export const seesAdministrationTasks = (user: Member | null) => !!user && (user.isAdmin || user.isAdministration);
 
-/** Matches can_see_task (migration 017). Administration members see only their own tasks. */
+/** Matches the task rules (migrations 017, 027). Administration members see only their own tasks. */
 export function canSeeMatter(p: Project, user: Member | null, team: Member[]) {
   if (!user) return !p.isPrivate;
   if (user.isAdmin) return true;
+  // Members see only their own team's tasks (migration 027).
+  if ((p.team ?? 'legal') !== user.team) return false;
   const mine = p.assignees.includes(user.id) || p.createdBy === user.id || p.supervisor === user.id;
   if (p.isPrivate && p.createdBy !== user.id && p.supervisor !== user.id) return false;
   return user.isAdministration ? mine : !isAdministrationTask(p, team);
@@ -183,3 +185,7 @@ export function normalizeFirm(raw: Partial<FirmSettings> | null | undefined): Fi
   delete f.bank;
   return f;
 }
+
+/** Who is in a chat channel (migration 027): everyone in its teams, the members picked one by one, and every admin. */
+export const channelMembers = (c: { teams: string[]; members: string[] }, team: Member[]) =>
+  team.filter(m => m.isAdmin || c.teams.includes(m.team) || c.members.includes(m.id));

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useRef } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ADMIN_PAGES, homePath } from '@/lib/helpers';
 import { useStore } from '@/components/store';
+import { teamById } from '@/lib/teams';
 import { Sidebar } from '@/components/Sidebar';
 import { Topbar } from '@/components/Topbar';
 import { DetailPanel } from '@/components/DetailPanel';
@@ -12,7 +13,7 @@ import { ConfirmDialog } from '@/components/modals/ConfirmDialog';
 import { LockIcon } from 'lucide-react';
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const { authStatus, passwordRecovery, currentUser, toast } = useStore();
+  const { authStatus, passwordRecovery, currentUser, toast, workspace } = useStore();
   const router = useRouter();
   const pathname = usePathname();
   const page = pathname.split('/')[1] || 'dashboard';
@@ -53,7 +54,13 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <>
       {/* Kanban needs the width: the sidebar shrinks to icons so all columns fit on screen. */}
-      <div id="screen-app" className={`screen active${page === 'kanban' ? ' sb-collapsed' : ''}`}>
+      {/* Admins get the team switcher above the topbar (ws-admin makes the topbar taller); every view carries its team's accent. */}
+      <div
+        id="screen-app"
+        className={`screen active${page === 'kanban' ? ' sb-collapsed' : ''}${currentUser?.isAdmin ? ' ws-admin' : ''}`}
+        data-workspace={workspace}
+        style={{ '--ws-accent': teamById(workspace).color } as React.CSSProperties}
+      >
         <Sidebar />
         <div className="app-main">
           <Topbar />
@@ -74,11 +81,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 /** ?task=<id> (from a task's Copy Link) opens that task's panel once it has loaded. */
 function OpenTaskFromUrl() {
   const taskId = useSearchParams().get('task');
-  const { projects, setSelectedPid } = useStore();
+  const { allProjects, workspace, setWorkspace, setSelectedPid } = useStore();
   const opened = useRef<string | null>(null);
-  const found = !!taskId && projects.some(p => p.id === taskId);
+  // Admins may follow a link to another team's task: switch to that team's workspace first.
+  const task = taskId ? allProjects.find(p => p.id === taskId) : undefined;
+  const taskTeam = task ? (task.team ?? 'legal') : null;
   useEffect(() => {
-    if (found && opened.current !== taskId) { opened.current = taskId; setSelectedPid(taskId); }
-  }, [found, taskId, setSelectedPid]);
+    if (!taskId || !taskTeam || opened.current === taskId) return;
+    if (taskTeam !== workspace) { setWorkspace(taskTeam); return; }
+    opened.current = taskId;
+    setSelectedPid(taskId);
+  }, [taskId, taskTeam, workspace, setWorkspace, setSelectedPid]);
   return null;
 }

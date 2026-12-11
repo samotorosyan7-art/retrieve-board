@@ -9,7 +9,7 @@ const SB_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://lvtipqzcupegawhu
 const SB_KEY = process.env.NEXT_PUBLIC_SUPABASE_KEY || 'sb_publishable_J8YC4rtR3fqhkSFFG5cBJg_FRP0jmN7';
 
 /** A new invoice (`doc` + `bankId`), or `invoiceId` to send a saved one (migration 015) again. */
-type Body = { to?: string; bankId?: string; invoiceId?: string; doc?: Partial<InvoiceDoc> & { lines?: Partial<InvoiceLine>[] } };
+type Body = { to?: string; bankId?: string; clientId?: string; invoiceId?: string; doc?: Partial<InvoiceDoc> & { lines?: Partial<InvoiceLine>[] } };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -65,9 +65,12 @@ export async function POST(req: Request) {
   let terms: InvoiceTerms | undefined;
   let invCurrency = currency;
   if (kind === 'time') {
+    // By id when given: a client of both teams has two rows with the same name (migration 028).
     const name = str(d.client, 200).trim().toLowerCase();
+    const clientId = str(b.clientId, 100);
     const { data: cs } = await sb.from('clients').select('id, name');
-    const client = cs?.find(c => String(c.name || '').trim().toLowerCase() === name);
+    const sameName = (cs || []).filter(c => String(c.name || '').trim().toLowerCase() === name);
+    const client = sameName.find(c => c.id === clientId) ?? sameName[0];
     const { data: cb } = client ? await sb.from('client_billing').select('*').eq('client_id', client.id).maybeSingle() : { data: null };
     if (!cb) return fail('Set the client\'s billing terms on the Clients page before sending the invoice.', 400);
     terms = { hourlyRate: num(cb.hourly_rate), regularHours: num(cb.regular_hours), monthlyFee: num(cb.monthly_fee) };

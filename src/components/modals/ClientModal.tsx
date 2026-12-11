@@ -6,6 +6,7 @@ import { fmtCurrency, today } from '@/lib/helpers';
 import { timeCharges } from '@/lib/invoice';
 import type { Client, Currency } from '@/lib/types';
 import { useStore } from '../store';
+import { teamById } from '@/lib/teams';
 import { ModalFooter, ModalHeader } from './ModalHost';
 import { CircleCheckIcon, TriangleAlertIcon } from 'lucide-react';
 
@@ -14,9 +15,11 @@ const EMPTY: Omit<Client, 'id'> = {
 };
 
 export function ClientModal({ id, onSaved }: { id: string | null; onSaved?: (id: string) => void }) {
-  const { clients, saveClient, clientBilling, saveClientBilling, currentUser, toast, closeModal } = useStore();
+  const { clients, saveClient, clientBilling, saveClientBilling, currentUser, workspace, toast, closeModal } = useStore();
   const isAdmin = !!currentUser?.isAdmin;
   const existing = id ? clients.find(c => c.id === id) : undefined;
+  // Each team keeps its own clients (migration 028): a new client joins the workspace it's added in, and stays there.
+  const ws = teamById(existing?.team ?? workspace);
   const [c, setC] = useState<Omit<Client, 'id'>>(existing ?? { ...EMPTY, since: today() });
   const set = (k: keyof Client) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setC(prev => ({ ...prev, [k]: e.target.value }));
@@ -38,10 +41,14 @@ export function ClientModal({ id, onSaved }: { id: string | null; onSaved?: (id:
   function submit() {
     const name = c.name.trim(), contact = c.contact.trim();
     if (!name || !contact) { toast(TriangleAlertIcon, 'Required', 'Client name and contact are required.'); return; }
+    // Names are unique within a team; the other team may have its own client of the same name.
+    if (clients.some(x => x.id !== existing?.id && x.name.trim().toLowerCase() === name.toLowerCase())) {
+      toast(TriangleAlertIcon, 'Client exists', `${ws.name} already has a client named ${name}.`); return;
+    }
     const data: Client = {
       ...c, id: existing?.id ?? 'c' + Date.now(), name, contact,
       email: c.email.trim(), phone: c.phone.trim(), taxId: c.taxId.trim(), address: c.address.trim(),
-      notes: c.notes.trim(), since: c.since || today(),
+      notes: c.notes.trim(), since: c.since || today(), team: ws.id,
     };
     const saved = saveClient(data);
     const termsChanged = savedTerms
@@ -58,7 +65,7 @@ export function ClientModal({ id, onSaved }: { id: string | null; onSaved?: (id:
     <>
       <ModalHeader
         title={existing ? 'Edit Client' : 'Add New Client'}
-        sub={existing ? 'Update contact details' : 'Add a new client to your roster'}
+        sub={existing ? `Update contact details · ${ws.name} client` : `Add a new client to the ${ws.name} team's roster`}
       />
       <div className="modal-body">
         <div className="form-grid">

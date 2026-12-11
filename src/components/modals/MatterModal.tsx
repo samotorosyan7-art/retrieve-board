@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { AREAS, MATTER_TYPES, PRIORITIES, STATUSES } from '@/lib/constants';
-import type { PriorityId, StatusId } from '@/lib/types';
+import type { PriorityId, StatusId, TaskLink } from '@/lib/types';
+import { TaskLinks } from '../TaskLinks';
 import { canMakePrivate, seesAdministrationTasks } from '@/lib/helpers';
 import { useStore } from '../store';
 import { Photo } from '../ui';
@@ -12,7 +13,9 @@ import { CircleCheckIcon, GlobeIcon, LockIcon, TriangleAlertIcon } from 'lucide-
 const WORKLOAD_STATUSES = STATUSES.filter(s => s.id === 'intake' || s.id === 'inprogress' || s.id === 'review');
 
 export function MatterModal({ client: initialClient = '' }: { client?: string }) {
-  const { team, clients, projects, currentUser, createProject, toast, closeModal } = useStore();
+  const { team, teamFor, workspace, clients, projects, currentUser, createProject, toast, closeModal } = useStore();
+  // The task goes on the current workspace's board, so only that team (and admins) can work on it.
+  const people = teamFor(workspace);
   const [title, setTitle] = useState('');
   const [client, setClient] = useState(initialClient);
   const [area, setArea] = useState(AREAS[0]);
@@ -24,9 +27,10 @@ export function MatterModal({ client: initialClient = '' }: { client?: string })
   const [assignees, setAssignees] = useState<string[]>([]);
   const [supervisor, setSupervisor] = useState('');
   const [notes, setNotes] = useState('');
+  const [links, setLinks] = useState<TaskLink[]>([]);
   const [isPrivate, setIsPrivate] = useState(false);
   // Members can't hand work to Administration — the task would vanish from their board (migration 016).
-  const assignable = seesAdministrationTasks(currentUser) ? team : team.filter(e => !e.isAdministration);
+  const assignable = seesAdministrationTasks(currentUser) ? people : people.filter(e => !e.isAdministration);
 
   // One assignee per task: picking someone replaces the previous pick; clicking them again clears it.
   const toggleAssign = (id: string) => {
@@ -38,7 +42,7 @@ export function MatterModal({ client: initialClient = '' }: { client?: string })
 
   function submit() {
     if (!title.trim() || !client.trim()) { toast(TriangleAlertIcon, 'Missing info', 'Title and client are required.'); return; }
-    const p = createProject({ title: title.trim(), client: client.trim(), area, matterType, status, priority, assignees, due, dueTime: (due && dueTime) || undefined, notes, isPrivate: isPrivate && canMakePrivate(currentUser), supervisor: supervisor || undefined });
+    const p = createProject({ title: title.trim(), client: client.trim(), area, matterType, status, priority, assignees, due, dueTime: (due && dueTime) || undefined, notes, isPrivate: isPrivate && canMakePrivate(currentUser), supervisor: supervisor || undefined, links });
     closeModal();
     toast(CircleCheckIcon, 'Task created', `"${p.title}" added to the board.`);
   }
@@ -111,12 +115,16 @@ export function MatterModal({ client: initialClient = '' }: { client?: string })
           <label className="form-label">Supervisor (optional)</label>
           <select className="input sel" value={supervisor} onChange={e => setSupervisor(e.target.value)}>
             <option value="">— Not set —</option>
-            {team.filter(e => !assignees.includes(e.id)).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+            {people.filter(e => !assignees.includes(e.id)).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
         </div>
         <div>
           <label className="form-label">Notes</label>
           <textarea className="input" rows={3} placeholder="Key context, deadlines, instructions…" value={notes} onChange={e => setNotes(e.target.value)} style={{ resize: 'vertical' }} />
+        </div>
+        <div>
+          <label className="form-label">Links (optional)</label>
+          <TaskLinks links={links} onChange={setLinks} emptyText="" />
         </div>
         {canMakePrivate(currentUser) && <div className={`nm-privacy-row${isPrivate ? ' private' : ''}`}>
           <label className="nm-privacy-label" onClick={() => setIsPrivate(v => !v)}>

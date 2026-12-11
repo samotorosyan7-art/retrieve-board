@@ -8,7 +8,7 @@ import { PencilIcon, TimerIcon, TriangleAlertIcon } from 'lucide-react';
 
 /** Logs a new entry, or with `editPid` and `editIndex` edits that existing entry (it stays on its task). */
 export function LogTimeModal({ editPid, editIndex }: { editPid?: string; editIndex?: number }) {
-  const { projects, team, currentUser, addTimeLog, updateTimeLog, toast, closeModal } = useStore();
+  const { projects, teamFor, currentUser, addTimeLog, updateTimeLog, toast, closeModal } = useStore();
   const editTask = editPid ? projects.find(p => p.id === editPid) : undefined;
   const [original] = useState(() => (editIndex === undefined ? undefined : editTask?.timeLogs[editIndex]));
   // Admins log time on any open task for anyone; others only for themselves on tasks assigned to them.
@@ -65,7 +65,7 @@ export function LogTimeModal({ editPid, editIndex }: { editPid?: string; editInd
           <div>
             <label className="form-label">Attorney</label>
             <select className="input sel" value={whoSel} onChange={e => setWho(e.target.value)}>
-              {team.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+              {teamFor(open.find(p => p.id === pid)?.team).map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
             </select>
           </div>
         )}

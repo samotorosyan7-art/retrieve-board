@@ -13,6 +13,8 @@ export interface Member {
   isAdministration: boolean;
   img: string;
   email: string;
+  /** The team whose workspace they work in (migration 027). Admins see every team whatever this is. */
+  team: import('./teams').TeamId;
 }
 
 export interface TimeLog {
@@ -58,6 +60,15 @@ export interface Project {
   supervisor?: string;
   /** When the task entered its current status (migration 019) — set by the database, never sent. */
   statusChangedAt?: string;
+  /** The team whose board the task is on (migration 027). Missing → Legal. */
+  team?: import('./teams').TeamId;
+  /** Web links on the task (migration 027), opened in a new tab. */
+  links?: TaskLink[];
+}
+
+export interface TaskLink {
+  url: string;
+  label?: string;
 }
 
 /** A task's status changing (migration 019). `from` is missing when the task was created with that status. */
@@ -94,6 +105,8 @@ export interface Client {
   taxId: string;
   notes: string;
   since: string;
+  /** The team whose client list it's on (migration 028). Missing → Legal. A client of both teams is two rows. */
+  team?: import('./teams').TeamId;
 }
 
 /** A client's billing terms (migration 024, admins only). The month is billed as
@@ -111,6 +124,8 @@ export interface Activity {
   /** May contain <b> tags — always render through sanitizeActivity(). */
   text: string;
   time: string;
+  /** The team whose task the entry is about (migration 027). */
+  team?: import('./teams').TeamId;
 }
 
 export interface TaskComment {
@@ -120,7 +135,20 @@ export interface TaskComment {
   text: string;
   /** Members the comment @mentions (migration 021); they're notified. */
   mentions: string[];
+  /** Members who gave the comment a thumbs up (migration 027). */
+  likes: string[];
   time: string;
+}
+
+/** A chat channel (migration 027). Everyone in `teams` is in it, plus `members` one by one; admins are in all of them. */
+export interface ChatChannel {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  teams: import('./teams').TeamId[];
+  members: string[];
+  position: number;
 }
 
 /** A file in the attachments bucket (migration 013). `name` is the original file name. */

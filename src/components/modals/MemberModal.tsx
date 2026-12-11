@@ -5,14 +5,17 @@ import type { Member } from '@/lib/types';
 import { sendMemberInvite } from '@/lib/email';
 import { makeInitials } from '@/lib/helpers';
 import { useStore } from '../store';
+import { TEAMS, type TeamId } from '@/lib/teams';
 import { ModalFooter, ModalHeader } from './ModalHost';
-import { CircleCheckIcon, MailIcon, TriangleAlertIcon } from 'lucide-react';
+import { CheckIcon, CircleCheckIcon, MailIcon, ShieldCheckIcon, TriangleAlertIcon } from 'lucide-react';
 
 type Access = 'member' | 'administration' | 'admin';
 
-export function MemberModal({ id }: { id: string | null }) {
-  const { team, saveMember, toast, closeModal } = useStore();
+export function MemberModal({ id, team: presetTeam }: { id: string | null; team?: TeamId }) {
+  const { team, saveMember, workspace, toast, closeModal } = useStore();
   const e = id ? team.find(x => x.id === id) : undefined;
+  // New members default to the team they were added from, else the workspace the admin is viewing.
+  const [teamId, setTeamId] = useState<TeamId>(e?.team ?? presetTeam ?? workspace);
   // Fixed up front: once saved, the new member is in `team` while the invite sends — they mustn't clash with themselves.
   const [memberId] = useState(() => e?.id ?? 'u' + Date.now());
   const [name, setName] = useState(e?.name || '');
@@ -46,6 +49,8 @@ export function MemberModal({ id }: { id: string | null }) {
       color, img: img.trim(),
       isAdmin: access === 'admin',
       isAdministration: access === 'administration',
+      // Admins see every team; theirs only decides which workspace they open first.
+      team: access === 'admin' ? (e?.team ?? teamId) : teamId,
     };
     setBusy(true);
     const ok = await saveMember(member);
@@ -105,6 +110,30 @@ export function MemberModal({ id }: { id: string | null }) {
           </div>
         </div>
         <div><label className="form-label">Photo URL (optional)</label><input className="input" value={img} onChange={x => setImg(x.target.value)} placeholder="https://…" /></div>
+        <div>
+          <label className="form-label">Team</label>
+          {access === 'admin' ? (
+            <div className="team-pick-note"><ShieldCheckIcon size={13} /> Full admins work across all teams and can switch between every workspace.</div>
+          ) : (
+            <div className="team-pick" role="radiogroup" aria-label="Team">
+              {TEAMS.map(t => (
+                <button
+                  key={t.id} type="button" role="radio" aria-checked={teamId === t.id}
+                  className={`team-pick-card${teamId === t.id ? ' on' : ''}`}
+                  style={{ '--ws-color': t.color } as React.CSSProperties}
+                  onClick={() => setTeamId(t.id)}
+                >
+                  <span className="tpc-icon"><t.icon size={16} /></span>
+                  <span className="tpc-text">
+                    <span className="tpc-name">{t.name}</span>
+                    <span className="tpc-sub">Sees only {t.name} boards, tasks and clients</span>
+                  </span>
+                  {teamId === t.id && <CheckIcon size={14} className="tpc-check" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="form-grid">
           <div>
             <label className="form-label">Access Level</label>
