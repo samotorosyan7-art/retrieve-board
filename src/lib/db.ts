@@ -160,12 +160,28 @@ export async function deleteTaskFile(id: string) {
 }
 
 /* ── Reads ── */
+
+/** Every row of a query. Supabase returns at most `max_rows` (1000 by default) per request, so a plain select
+ *  silently drops the rest; this pages with range() until a page comes back empty. `page` builds the query for
+ *  rows from..to and must have a stable, unique order (add `id` as a tie-breaker). */
+async function selectAll(page: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: unknown }>) {
+  const PAGE = 1000;
+  const rows: Row[] = [];
+  for (;;) {
+    const { data, error } = await page(rows.length, rows.length + PAGE - 1);
+    if (error) return { data: null, error };
+    if (!data?.length) return { data: rows, error: null };
+    rows.push(...data);
+  }
+}
+
 export async function loadAll() {
   const sb = getSupabase();
   if (!sb) throw new Error('No database connection');
   const [mRes, pRes, cRes, aRes] = await Promise.all([
     sb.from('team_members').select('*').order('created_at'),
-    sb.from('projects').select('*').order('created_at', { ascending: false }),
+    selectAll((from, to) => sb.from('projects').select('*')
+      .order('created_at', { ascending: false }).order('id').range(from, to)),
     sb.from('clients').select('*').order('name'),
     sb.from('activity').select('*').order('created_at', { ascending: false }).limit(20),
   ]);
@@ -320,10 +336,12 @@ export async function touchLastSeen() {
 
 /** Tasks moved to Completed between two times, newest first (migration 019). Only tasks this member can see. */
 export async function loadCompletions(from: Date | null, to: Date | null): Promise<StatusChange[]> {
-  let q = getSupabase()!.from('task_status_changes').select('*').eq('to_status', 'done');
-  if (from) q = q.gte('created_at', from.toISOString());
-  if (to) q = q.lt('created_at', to.toISOString());
-  const { data, error } = await q.order('created_at', { ascending: false }).limit(5000);
+  const { data, error } = await selectAll((start, end) => {
+    let q = getSupabase()!.from('task_status_changes').select('*').eq('to_status', 'done');
+    if (from) q = q.gte('created_at', from.toISOString());
+    if (to) q = q.lt('created_at', to.toISOString());
+    return q.order('created_at', { ascending: false }).order('id').range(start, end);
+  });
   if (error) throw error;
   return (data || []).map(rowToStatusChange);
 }
